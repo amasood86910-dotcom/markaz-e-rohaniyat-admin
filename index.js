@@ -1,0 +1,19 @@
+'use strict';
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const { Store } = require('./src/db'), { createServer } = require('./src/server');
+const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
+fs.mkdirSync(DATA, { recursive: true });
+// Encryption key for stored 2-step secrets: env var wins, else a generated key file next to the database.
+let key = process.env.MARKAZ_KEY;
+if (!key) { const f = path.join(DATA, '.key'); if (!fs.existsSync(f)) fs.writeFileSync(f, crypto.randomBytes(32).toString('hex'), { mode: 0o600 }); key = fs.readFileSync(f, 'utf8').trim(); }
+if (!/^[0-9a-f]{64}$/i.test(key)) { console.error('MARKAZ_KEY must be 64 hex characters'); process.exit(1); }
+const baseUrl = process.env.PUBLIC_URL || '';
+const store = Store(path.join(DATA, 'markaz.db'), { keyHex: key, baseUrl });
+try { const seed = JSON.parse(fs.readFileSync(path.join(__dirname, 'seed', 'content.json'), 'utf8')); if (store.seedIfEmpty(seed)) { store.audit('system', 'seed', 'initial draft imported from seed/content.json', 'local'); console.log('First run: draft filled from seed/content.json (not published yet).'); } } catch (e) { console.error('Seed skipped:', e.message); }
+const insecure = process.env.ALLOW_INSECURE_HTTP === '1'; // local testing only
+const server = createServer(store, { trustProxy: process.env.TRUST_PROXY !== '0', secure: !insecure });
+server.headersTimeout = 15000; server.requestTimeout = 30000;
+const port = process.env.PORT || 3000;
+server.listen(port, () => console.log(`Markaz admin listening on ${port}${insecure ? ' (INSECURE LOCAL MODE)' : ''}; admins: ${store.adminCount()}`));
+if (!store.adminCount()) console.log('No admin yet. Run:  node scripts/create-admin.js');
+if (!baseUrl) console.log('Warning: PUBLIC_URL is not set (needed for gallery image links), e.g. https://admin.markazerohaniyat.com');

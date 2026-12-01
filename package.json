@@ -1,0 +1,1 @@
+{"name":"markaz-admin","version":"1.0.0","private":true,"description":"Admin panel for the Al Mustafa Markaz-e-Rohaniyat app","scripts":{"start":"node index.js","test":"node test/run.js","create-admin":"node scripts/create-admin.js"},"engines":{"node":">=22.13"},"dependencies":{}}

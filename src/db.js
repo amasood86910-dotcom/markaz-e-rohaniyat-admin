@@ -1,0 +1,118 @@
+'use strict';
+const { DatabaseSync } = require('node:sqlite');
+const fs = require('node:fs'), path = require('node:path');
+const K = require('./cryptoutil'), C = require('./content');
+
+function open(file) {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  if (file !== ':memory:') { try { fs.chmodSync(file, 0o600); } catch {} }
+  db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL COLLATE NOCASE, pw_hash TEXT NOT NULL,
+  role TEXT NOT NULL CHECK(role IN('owner','publisher','editor')), totp_enc TEXT, totp_ok INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0,
+  fails INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, pw_changed_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(id_hash TEXT PRIMARY KEY, admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE, csrf TEXT NOT NULL,
+  created INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires INTEGER NOT NULL, ip TEXT, ua TEXT);
+CREATE TABLE IF NOT EXISTS pending(id_hash TEXT PRIMARY KEY, admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE, expires INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS drafts(section TEXT PRIMARY KEY, json TEXT NOT NULL, updated_by TEXT, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS versions(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, created_by TEXT NOT NULL, note TEXT, draft_json TEXT NOT NULL, output_json TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS media(name TEXT PRIMARY KEY, mime TEXT NOT NULL, size INTEGER NOT NULL, orig TEXT, data BLOB NOT NULL, uploaded_by TEXT, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT, action TEXT NOT NULL, detail TEXT, ip TEXT, prev TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'audit log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'audit log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS versions_no_update BEFORE UPDATE ON versions BEGIN SELECT RAISE(ABORT,'versions are immutable'); END;
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);`);
+  return db;
+}
+
+function Store(file, { keyHex, baseUrl }) {
+  const db = open(file);
+  const q = (sql) => db.prepare(sql);
+  let depth = 0;
+  const tx = (fn) => { if (depth > 0) return fn(); db.exec('BEGIN IMMEDIATE'); depth++; try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; } finally { depth--; } };
+  const now = () => Date.now();
+  const S = {
+    db, tx,
+    // ---------- audit ----------
+    audit(actor, action, detail = '', ip = '') {
+      return tx(() => {
+        const last = q('SELECT hash FROM audit ORDER BY id DESC LIMIT 1').get();
+        const prev = last ? last.hash : 'GENESIS', at = now(), d = String(detail).slice(0, 1000);
+        const hash = K.sha([prev, at, actor || '', action, d, ip || ''].join('\u0001'));
+        q('INSERT INTO audit(at,actor,action,detail,ip,prev,hash) VALUES(?,?,?,?,?,?,?)').run(at, actor || '', action, d, ip || '', prev, hash);
+      });
+    },
+    auditList(limit = 100, offset = 0) { return q('SELECT id,at,actor,action,detail,ip FROM audit ORDER BY id DESC LIMIT ? OFFSET ?').all(Math.min(limit, 500), offset); },
+    auditVerify() { let prev = 'GENESIS', n = 0; for (const r of q('SELECT * FROM audit ORDER BY id').all()) { const h = K.sha([prev, r.at, r.actor || '', r.action, r.detail || '', r.ip || ''].join('\u0001')); if (r.prev !== prev || r.hash !== h) return { ok: false, brokenAt: r.id, checked: n }; prev = r.hash; n++; } return { ok: true, checked: n }; },
+    // ---------- admins ----------
+    adminCount: () => q('SELECT count(*) c FROM admins').get().c,
+    createAdmin(username, password, role) {
+      if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) throw new C.VErr('Username: 3-32 letters, digits, _ . -');
+      if (!['owner', 'publisher', 'editor'].includes(role)) throw new C.VErr('Invalid role');
+      const p = K.pwProblem(password); if (p) throw new C.VErr(p);
+      if (q('SELECT 1 FROM admins WHERE username=?').get(username)) throw new C.VErr('Username already exists');
+      const secret = K.b32enc(require('node:crypto').randomBytes(20));
+      const r = q('INSERT INTO admins(username,pw_hash,role,totp_enc,created_at,pw_changed_at) VALUES(?,?,?,?,?,?)').run(username, K.hashPassword(password), role, K.enc(secret, keyHex), now(), now());
+      return { id: Number(r.lastInsertRowid), secret };
+    },
+    adminByName: (u) => q('SELECT * FROM admins WHERE username=?').get(String(u)),
+    adminById: (id) => q('SELECT * FROM admins WHERE id=?').get(id),
+    adminPublic: (a) => ({ id: a.id, username: a.username, role: a.role, totp: !!a.totp_ok, disabled: !!a.disabled, locked: a.locked_until > now(), created_at: a.created_at }),
+    listAdmins: () => q('SELECT * FROM admins ORDER BY id').all().map(S.adminPublic),
+    totpSecret: (a) => K.dec(a.totp_enc, keyHex),
+    otpauth(a) { const s = S.totpSecret(a); return { secret: s, uri: `otpauth://totp/Markaz%20Admin:${encodeURIComponent(a.username)}?secret=${s}&issuer=Markaz%20Admin&digits=6&period=30` }; },
+    // returns {ok} | {error, locked}
+    checkPassword(a, password) {
+      const t = now();
+      if (!a) { K.verifyPassword(password, K.DUMMY); return { ok: false }; }
+      if (a.locked_until > t) { K.verifyPassword(password, K.DUMMY); return { ok: false, locked: true }; }
+      if (a.disabled) { K.verifyPassword(password, K.DUMMY); return { ok: false }; }
+      return { ok: K.verifyPassword(password, a.pw_hash) };
+    },
+    failed(a) { const f = a.fails + 1; const lock = f >= 5 ? now() + Math.min(60, 15 * 2 ** Math.floor((f - 5) / 5)) * 60000 : 0; q('UPDATE admins SET fails=?,locked_until=? WHERE id=?').run(lock ? 0 : f, lock, a.id); return !!lock; },
+    cleared(a) { q('UPDATE admins SET fails=0,locked_until=0 WHERE id=?').run(a.id); },
+    setPassword(id, pw) { const p = K.pwProblem(pw); if (p) throw new C.VErr(p); q('UPDATE admins SET pw_hash=?,pw_changed_at=? WHERE id=?').run(K.hashPassword(pw), now(), id); q('DELETE FROM sessions WHERE admin_id=?').run(id); },
+    resetTotp(id) { const secret = K.b32enc(require('node:crypto').randomBytes(20)); q('UPDATE admins SET totp_enc=?,totp_ok=0,totp_last=0 WHERE id=?').run(K.enc(secret, keyHex), id); q('DELETE FROM sessions WHERE admin_id=?').run(id); return secret; },
+    // returns true when code is valid (and burns the time step so it cannot be reused)
+    useTotp(a, code) { const step = K.verifyTotp(S.totpSecret(a), code, a.totp_last); if (!step) return false; q('UPDATE admins SET totp_last=?,totp_ok=1 WHERE id=?').run(step, a.id); return true; },
+    patchAdmin(id, { role, disabled }) { if (role) { if (!['owner', 'publisher', 'editor'].includes(role)) throw new C.VErr('Invalid role'); q('UPDATE admins SET role=? WHERE id=?').run(role, id); } if (disabled !== undefined) { q('UPDATE admins SET disabled=? WHERE id=?').run(disabled ? 1 : 0, id); if (disabled) q('DELETE FROM sessions WHERE admin_id=?').run(id); } if (role) q('DELETE FROM sessions WHERE admin_id=?').run(id); },
+    activeOwners: () => q("SELECT count(*) c FROM admins WHERE role='owner' AND disabled=0").get().c,
+    // ---------- pending (between password and TOTP) + sessions ----------
+    newPending(adminId) { const t = K.token(); q('DELETE FROM pending WHERE expires<?').run(now()); q('INSERT INTO pending(id_hash,admin_id,expires) VALUES(?,?,?)').run(K.sha(t), adminId, now() + 5 * 60000); return t; },
+    getPending(t) { const r = q('SELECT * FROM pending WHERE id_hash=?').get(K.sha(String(t))); return r && r.expires > now() ? r : null; },
+    pendingTry(t) { q('UPDATE pending SET tries=tries+1 WHERE id_hash=?').run(K.sha(String(t))); },
+    dropPending(t) { q('DELETE FROM pending WHERE id_hash=?').run(K.sha(String(t))); },
+    newSession(adminId, ip, ua) { const t = K.token(), csrf = K.token(16), n = now(); q('DELETE FROM sessions WHERE expires<?').run(n);
+      const old = q('SELECT id_hash FROM sessions WHERE admin_id=? ORDER BY created DESC').all(adminId); for (const o of old.slice(4)) q('DELETE FROM sessions WHERE id_hash=?').run(o.id_hash); // max 5 sessions
+      q('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?)').run(K.sha(t), adminId, csrf, n, n, n + 12 * 3600000, ip || '', String(ua || '').slice(0, 200)); return { token: t, csrf }; },
+    getSession(t, idleMs = 30 * 60000) { if (!t) return null; const h = K.sha(String(t)), n = now(); const s = q('SELECT s.*,a.username,a.role,a.disabled FROM sessions s JOIN admins a ON a.id=s.admin_id WHERE id_hash=?').get(h);
+      if (!s || s.expires < n || n - s.last_seen > idleMs || s.disabled) { if (s) q('DELETE FROM sessions WHERE id_hash=?').run(h); return null; }
+      if (n - s.last_seen > 60000) q('UPDATE sessions SET last_seen=? WHERE id_hash=?').run(n, h); return s; },
+    dropSession(t) { q('DELETE FROM sessions WHERE id_hash=?').run(K.sha(String(t))); },
+    // ---------- drafts ----------
+    getDraft() { const o = {}; for (const r of q('SELECT * FROM drafts').all()) o[r.section] = JSON.parse(r.json); for (const n of C.NAMES) if (o[n] === undefined) o[n] = JSON.parse(JSON.stringify(C.DEFAULTS[n])); return o; },
+    draftMeta() { const o = {}; for (const r of q('SELECT section,updated_by,updated_at FROM drafts').all()) o[r.section] = r; return o; },
+    putSection(name, value, by) { const v = C.clean(name, value); q('INSERT INTO drafts(section,json,updated_by,updated_at) VALUES(?,?,?,?) ON CONFLICT(section) DO UPDATE SET json=excluded.json,updated_by=excluded.updated_by,updated_at=excluded.updated_at').run(name, JSON.stringify(v), by, now()); return v; },
+    seedIfEmpty(obj, by = 'seed') { if (q('SELECT count(*) c FROM drafts').get().c || q('SELECT count(*) c FROM versions').get().c) return false; tx(() => { for (const n of C.NAMES) if (obj[n] !== undefined) S.putSection(n, obj[n], by); }); return true; },
+    importAll(obj, by) { tx(() => { for (const n of C.NAMES) if (obj[n] !== undefined) S.putSection(n, obj[n], by); }); },
+    // ---------- publish ----------
+    currentVersion: () => q('SELECT id,created_at,created_by,note,hash FROM versions ORDER BY id DESC LIMIT 1').get() || null,
+    published: () => { const r = q('SELECT output_json,hash,id FROM versions ORDER BY id DESC LIMIT 1').get(); return r || null; },
+    preview() { return C.build(S.getDraft(), baseUrl); },
+    status() { const cur = S.published(); let draftHash = null, err = null; try { draftHash = K.sha(JSON.stringify(S.preview())); } catch (e) { err = e.message; } return { published: cur ? { id: cur.id, hash: cur.hash } : null, changed: !cur || (draftHash !== null && draftHash !== cur.hash), invalid: err }; },
+    publish(by, note) { return tx(() => { const out = S.preview(); const json = JSON.stringify(out); const cleanDraft = C.cleanAll(S.getDraft());
+      const r = q('INSERT INTO versions(created_at,created_by,note,draft_json,output_json,hash) VALUES(?,?,?,?,?,?)').run(now(), by, String(note || '').slice(0, 300), JSON.stringify(cleanDraft), json, K.sha(json)); return Number(r.lastInsertRowid); }); },
+    versions: () => q('SELECT id,created_at,created_by,note,hash FROM versions ORDER BY id DESC LIMIT 100').all(),
+    version: (id) => q('SELECT * FROM versions WHERE id=?').get(id),
+    rollback(id, by) { return tx(() => { const v = S.version(id); if (!v) throw new C.VErr('Version not found'); const d = JSON.parse(v.draft_json); for (const n of C.NAMES) S.putSection(n, d[n], by); return S.publish(by, `Rollback to version ${id}`); }); },
+    // ---------- media ----------
+    addMedia(name, mime, buf, orig, by) { q('INSERT INTO media(name,mime,size,orig,data,uploaded_by,at) VALUES(?,?,?,?,?,?,?)').run(name, mime, buf.length, String(orig || '').slice(0, 100), buf, by, now()); },
+    getMedia: (name) => q('SELECT name,mime,size,data FROM media WHERE name=?').get(name),
+    listMedia: () => q('SELECT name,mime,size,orig,uploaded_by,at FROM media ORDER BY at DESC').all(),
+    delMedia: (name) => q('DELETE FROM media WHERE name=?').run(name).changes,
+    mediaTotal: () => q('SELECT COALESCE(sum(size),0) s FROM media').get().s,
+    close() { db.close(); },
+  };
+  return S;
+}
+module.exports = { Store };

@@ -1,0 +1,134 @@
+'use strict';
+const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const K = require('./cryptoutil'), C = require('./content');
+const PUB = path.join(__dirname, '..', 'public');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const ROLE = { editor: 1, publisher: 2, owner: 3 };
+const SEC = {
+  'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cache-Control': 'no-store',
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+};
+class HttpErr extends Error { constructor(s, m) { super(m); this.status = s; } }
+
+function createServer(store, opts = {}) {
+  const trustProxy = !!opts.trustProxy, secure = opts.secure !== false;
+  const cookieName = secure ? '__Host-sid' : 'sid';
+  const hits = new Map(); // ip-based rate limits (in memory)
+  const limited = (key, max, winMs) => { const n = Date.now(); let h = hits.get(key); if (!h || h.reset < n) { h = { c: 0, reset: n + winMs }; hits.set(key, h); } h.c++; if (hits.size > 5000) for (const [k, v] of hits) if (v.reset < n) hits.delete(k); return h.c > max; };
+  const ipOf = (req) => { if (trustProxy) { const x = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(); if (x) return x.slice(0, 64); } return req.socket.remoteAddress || ''; };
+  const isHttps = (req) => !secure || (trustProxy ? req.headers['x-forwarded-proto'] === 'https' : !!req.socket.encrypted) || !secure;
+
+  const send = (res, status, body, headers = {}) => { const isObj = typeof body === 'object' && !Buffer.isBuffer(body); const data = isObj ? JSON.stringify(body) : body;
+    res.writeHead(status, { ...SEC, ...(isObj ? { 'Content-Type': 'application/json; charset=utf-8' } : {}), ...headers }); res.end(data); };
+  const readBody = (req, max) => new Promise((ok, bad) => { const ch = []; let n = 0; let over = false; req.on('data', (d) => { n += d.length; if (over) return; if (n > max) { over = true; ch.length = 0; bad(new HttpErr(413, 'Request too large')); } else ch.push(d); }); req.on('end', () => ok(Buffer.concat(ch))); req.on('error', bad); });
+  const readJson = async (req, max = 1.5e6) => { if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) throw new HttpErr(415, 'JSON required'); const b = await readBody(req, max); try { const v = JSON.parse(b.toString('utf8') || '{}'); if (v === null || typeof v !== 'object') throw 0; return v; } catch { throw new HttpErr(400, 'Invalid JSON'); } };
+  const cookies = (req) => Object.fromEntries(String(req.headers.cookie || '').split(';').map((s) => s.trim().split('=')).filter((x) => x[0]).map(([k, ...v]) => [k, v.join('=')]));
+  const setCookie = (v, maxAge) => `${cookieName}=${v}; Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}; Max-Age=${maxAge}`;
+
+  const mediaType = (b) => { if (b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return ['image/jpeg', 'jpg']; if (b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))) return ['image/png', 'png']; if (b.length > 12 && b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP') return ['image/webp', 'webp']; return null; };
+
+  const routes = []; // [method, regex, minRole|null(public)|'auth', handler]
+  const R = (m, p, role, fn) => routes.push([m, new RegExp('^' + p.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), role, fn]);
+
+  // ---------- public ----------
+  R('GET', '/content.json', null, (c) => { const p = store.published(); if (!p) return c.send(404, { error: 'Nothing published yet' }); c.send(200, p.output_json, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=60', ETag: `"${p.hash.slice(0, 32)}"` }); });
+  R('GET', '/media/:name', null, (c) => { if (!/^[a-f0-9]{32}\.(jpg|png|webp)$/.test(c.p.name)) throw new HttpErr(404, 'Not found'); const m = store.getMedia(c.p.name); if (!m) throw new HttpErr(404, 'Not found');
+    c.send(200, Buffer.from(m.data), { 'Content-Type': m.mime, 'Cache-Control': 'public, max-age=31536000, immutable', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Content-Security-Policy': "default-src 'none'; sandbox" }); });
+  R('GET', '/health', null, (c) => c.send(200, { ok: true }));
+
+  // ---------- login ----------
+  R('POST', '/api/login', null, async (c) => {
+    if (limited('L' + c.ip, 20, 10 * 60000)) throw new HttpErr(429, 'Too many attempts. Try again later.');
+    const b = await readJson(c.req, 4000); const username = String(b.username || '').slice(0, 64), password = String(b.password || '').slice(0, 200);
+    const a = store.adminByName(username); const r = store.checkPassword(a, password);
+    if (!r.ok) { if (a && !r.locked && !a.disabled) { const nowLocked = store.failed(a); store.audit(username, nowLocked ? 'login.locked' : 'login.fail', '', c.ip); } else store.audit(username.slice(0, 32), 'login.fail', a ? 'locked/disabled' : 'unknown', c.ip);
+      throw new HttpErr(401, 'Wrong username or password, or account is locked'); }
+    const pending = store.newPending(a.id); const out = { pending, setup: !a.totp_ok };
+    if (!a.totp_ok) Object.assign(out, store.otpauth(a)); // first time: show the secret to enrol the authenticator app
+    c.send(200, out);
+  });
+  R('POST', '/api/login/totp', null, async (c) => {
+    if (limited('T' + c.ip, 30, 10 * 60000)) throw new HttpErr(429, 'Too many attempts. Try again later.');
+    const b = await readJson(c.req, 2000); const p = store.getPending(b.pending); if (!p) throw new HttpErr(401, 'Login expired. Start again.');
+    const a = store.adminById(p.admin_id);
+    if (p.tries >= 5 || a.locked_until > Date.now()) { store.dropPending(b.pending); throw new HttpErr(401, 'Too many wrong codes. Start again.'); }
+    if (!store.useTotp(a, String(b.code || '').replace(/\s/g, ''))) { store.pendingTry(b.pending); const nowLocked = store.failed(a); store.audit(a.username, nowLocked ? 'totp.locked' : 'totp.fail', '', c.ip); throw new HttpErr(401, 'Wrong code'); }
+    store.dropPending(b.pending); store.cleared(a);
+    const s = store.newSession(a.id, c.ip, c.req.headers['user-agent']); store.audit(a.username, 'login.ok', '', c.ip);
+    c.send(200, { user: { username: a.username, role: a.role }, csrf: s.csrf }, { 'Set-Cookie': setCookie(s.token, 43200) });
+  });
+
+  // ---------- session ----------
+  R('GET', '/api/me', 'auth', (c) => c.send(200, { user: { username: c.s.username, role: c.s.role }, csrf: c.s.csrf }));
+  R('POST', '/api/logout', 'auth', (c) => { store.dropSession(c.token); store.audit(c.s.username, 'logout', '', c.ip); c.send(200, { ok: true }, { 'Set-Cookie': setCookie('', 0) }); });
+  R('POST', '/api/me/password', 'auth', async (c) => { if (limited('P' + c.s.admin_id, 10, 3600000)) throw new HttpErr(429, 'Too many attempts');
+    const b = await readJson(c.req, 2000); const a = store.adminById(c.s.admin_id);
+    if (!K.verifyPassword(String(b.current || ''), a.pw_hash)) throw new HttpErr(403, 'Current password is wrong');
+    store.setPassword(a.id, String(b.next || '')); store.audit(a.username, 'password.change', '', c.ip);
+    const s = store.newSession(a.id, c.ip, c.req.headers['user-agent']); c.send(200, { ok: true, csrf: s.csrf }, { 'Set-Cookie': setCookie(s.token, 43200) }); });
+
+  // ---------- content ----------
+  R('GET', '/api/draft', 'editor', (c) => c.send(200, { draft: store.getDraft(), meta: store.draftMeta(), status: store.status() }));
+  R('PUT', '/api/draft/:section', 'editor', async (c) => { if (!C.NAMES.includes(c.p.section)) throw new HttpErr(404, 'Unknown section');
+    const b = await readJson(c.req); const v = store.putSection(c.p.section, b.value, c.s.username); store.audit(c.s.username, 'draft.save', c.p.section, c.ip); c.send(200, { value: v, status: store.status() }); });
+  R('GET', '/api/preview', 'editor', (c) => { try { c.send(200, store.preview()); } catch (e) { throw new HttpErr(400, e.message); } });
+  R('POST', '/api/publish', 'publisher', async (c) => { const b = await readJson(c.req, 5000); let id; try { id = store.publish(c.s.username, b.note); } catch (e) { throw new HttpErr(400, 'Cannot publish: ' + e.message); }
+    store.audit(c.s.username, 'publish', `v${id} ${String(b.note || '').slice(0, 100)}`, c.ip); c.send(200, { id, status: store.status() }); });
+  R('GET', '/api/versions', 'editor', (c) => c.send(200, { versions: store.versions() }));
+  R('POST', '/api/versions/:id/rollback', 'publisher', (c) => { const id = store.rollback(Number(c.p.id), c.s.username); store.audit(c.s.username, 'rollback', `to v${c.p.id} -> v${id}`, c.ip); c.send(200, { id, status: store.status() }); });
+  R('GET', '/api/versions/:id/download', 'editor', (c) => { const v = store.version(Number(c.p.id)); if (!v) throw new HttpErr(404, 'Not found'); c.send(200, v.output_json, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="content-v${v.id}.json"` }); });
+  R('GET', '/api/export', 'editor', (c) => { c.send(200, JSON.stringify(store.preview(), null, 1), { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="content-draft.json"' }); });
+
+  // ---------- media ----------
+  R('GET', '/api/media', 'editor', (c) => c.send(200, { media: store.listMedia().map((m) => ({ ...m, url: '/media/' + m.name })) }));
+  R('POST', '/api/media', 'editor', async (c) => { const b = await readJson(c.req, 5.2e6); const raw = String(b.data || '').replace(/^data:[^,]*,/, ''); if (raw.length > 4.5e6) throw new HttpErr(413, 'Image too large (max 3 MB)');
+    const buf = Buffer.from(raw, 'base64'); if (!buf.length || buf.length > 3 * 1024 * 1024) throw new HttpErr(413, 'Image must be 1 byte - 3 MB');
+    const t = mediaType(buf); if (!t) throw new HttpErr(400, 'Only real JPG, PNG or WebP images are accepted');
+    if (store.mediaTotal() + buf.length > 200 * 1024 * 1024) throw new HttpErr(400, 'Media storage is full');
+    const name = crypto.randomBytes(16).toString('hex') + '.' + t[1]; store.addMedia(name, t[0], buf, b.name, c.s.username); store.audit(c.s.username, 'media.upload', name, c.ip); c.send(200, { name, url: '/media/' + name }); });
+  R('DELETE', '/api/media/:name', 'publisher', (c) => { if (!/^[a-f0-9]{32}\.(jpg|png|webp)$/.test(c.p.name)) throw new HttpErr(400, 'Bad name'); const used = JSON.stringify(store.getDraft().gallery).includes(c.p.name); if (used) throw new HttpErr(409, 'This image is used in the gallery draft. Remove it from the gallery first.');
+    store.delMedia(c.p.name); store.audit(c.s.username, 'media.delete', c.p.name, c.ip); c.send(200, { ok: true }); });
+
+  // ---------- users & audit ----------
+  R('GET', '/api/users', 'owner', (c) => c.send(200, { users: store.listAdmins() }));
+  R('POST', '/api/users', 'owner', async (c) => { const b = await readJson(c.req, 4000); const r = store.createAdmin(String(b.username || ''), String(b.password || ''), String(b.role || 'editor')); store.audit(c.s.username, 'user.create', `${b.username} (${b.role})`, c.ip); c.send(200, { id: r.id, note: 'The new user sees the 2-step setup secret at first login.' }); });
+  R('PATCH', '/api/users/:id', 'owner', async (c) => { const id = Number(c.p.id), b = await readJson(c.req, 2000), t = store.adminById(id); if (!t) throw new HttpErr(404, 'No such user');
+    const wasOwner = t.role === 'owner' && !t.disabled; const losing = (b.role && b.role !== 'owner') || b.disabled === true;
+    if (wasOwner && losing && store.activeOwners() <= 1) throw new HttpErr(409, 'You cannot remove the last active owner');
+    store.patchAdmin(id, { role: b.role, disabled: b.disabled }); store.audit(c.s.username, 'user.update', `${t.username} ${JSON.stringify({ role: b.role, disabled: b.disabled })}`, c.ip); c.send(200, { ok: true }); });
+  R('POST', '/api/users/:id/reset-2fa', 'owner', (c) => { const t = store.adminById(Number(c.p.id)); if (!t) throw new HttpErr(404, 'No such user'); store.resetTotp(t.id); store.audit(c.s.username, 'user.reset2fa', t.username, c.ip); c.send(200, { ok: true }); });
+  R('POST', '/api/users/:id/reset-password', 'owner', async (c) => { const t = store.adminById(Number(c.p.id)); if (!t) throw new HttpErr(404, 'No such user'); const b = await readJson(c.req, 2000); store.setPassword(t.id, String(b.password || '')); store.cleared(t); store.audit(c.s.username, 'user.resetpw', t.username, c.ip); c.send(200, { ok: true }); });
+  R('GET', '/api/audit', 'owner', (c) => c.send(200, { rows: store.auditList(Number(c.url.searchParams.get('limit')) || 100, Number(c.url.searchParams.get('offset')) || 0), verify: store.auditVerify() }));
+
+  const serveStatic = (c) => { let p = c.url.pathname === '/' ? '/index.html' : c.url.pathname; const f = path.normalize(path.join(PUB, p)); if (!f.startsWith(PUB + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) throw new HttpErr(404, 'Not found'); c.send(200, fs.readFileSync(f), { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache' }); };
+
+  const handler = async (req, res) => {
+    const c = { req, res, ip: ipOf(req), send: (s, b, h) => send(res, s, b, h), p: {} };
+    try {
+      if (!isHttps(req)) { res.writeHead(426, SEC); return res.end('HTTPS required'); }
+      if (limited('G' + c.ip, 600, 60000)) throw new HttpErr(429, 'Slow down');
+      c.url = new URL(req.url, 'http://x'); if (req.url.length > 2000) throw new HttpErr(414, 'URL too long');
+      let m = req.method; if (m === 'HEAD') m = 'GET';
+      if (m === 'OPTIONS' && ['/content.json'].includes(c.url.pathname)) { res.writeHead(204, { ...SEC, 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET' }); return res.end(); }
+      let route = null;
+      for (const r of routes) { if (r[0] !== m) continue; const mm = r[1].exec(c.url.pathname); if (mm) { route = r; c.p = { ...mm.groups }; break; } }
+      if (!route) { if (m === 'GET' && !c.url.pathname.startsWith('/api/')) return serveStatic(c); throw new HttpErr(404, 'Not found'); }
+      if (m !== 'GET') { // CSRF layer 1: Origin must be our own host
+        const o = req.headers.origin; if (o) { let h; try { h = new URL(o).host; } catch {} if (h !== req.headers.host) throw new HttpErr(403, 'Bad origin'); } else if (route[2]) throw new HttpErr(403, 'Origin required'); }
+      const need = route[2];
+      if (need) {
+        c.token = cookies(req)[cookieName]; c.s = store.getSession(c.token); if (!c.s) throw new HttpErr(401, 'Please sign in');
+        if (m !== 'GET' && !K.safeEq(req.headers['x-csrf-token'] || '', c.s.csrf)) throw new HttpErr(403, 'Bad CSRF token'); // layer 2
+        if (need !== 'auth' && ROLE[c.s.role] < ROLE[need]) throw new HttpErr(403, 'Your role cannot do this');
+      }
+      await route[3](c);
+    } catch (e) {
+      if (res.headersSent) return res.destroy();
+      if (e instanceof HttpErr || e instanceof C.VErr) { if (e.status === 413) { res.on('finish', () => req.destroy()); send(res, 413, { error: e.message }, { Connection: 'close' }); } else send(res, e.status || 400, { error: e.message }); }
+      else { console.error('[error]', e && e.stack || e); send(res, 500, { error: 'Server error' }); }
+    }
+  };
+  return http.createServer(handler);
+}
+module.exports = { createServer };
