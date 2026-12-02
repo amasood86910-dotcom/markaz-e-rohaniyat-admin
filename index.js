@@ -15,5 +15,10 @@ const server = createServer(store, { trustProxy: process.env.TRUST_PROXY !== '0'
 server.headersTimeout = 15000; server.requestTimeout = 30000;
 const port = process.env.PORT || 3000;
 server.listen(port, () => console.log(`Markaz admin listening on ${port}${insecure ? ' (INSECURE LOCAL MODE)' : ''}; admins: ${store.adminCount()}`));
-if (!store.adminCount()) console.log('No admin yet. Run:  node scripts/create-admin.js');
+// First admin without a terminal: set ADMIN_USERNAME + ADMIN_PASSWORD once, start, then DELETE both variables.
+if (!store.adminCount() && process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
+  try { store.createAdmin(process.env.ADMIN_USERNAME, process.env.ADMIN_PASSWORD, 'owner'); store.audit('system', 'user.create', `${process.env.ADMIN_USERNAME} (owner, from environment)`, 'local'); console.log('Owner created from environment. Now remove ADMIN_USERNAME and ADMIN_PASSWORD.'); }
+  catch (e) { console.error('Could not create owner:', e.message); }
+}
+if (!store.adminCount()) console.log('No admin yet. Set ADMIN_USERNAME and ADMIN_PASSWORD (or run node scripts/create-admin.js).');
 if (!baseUrl) console.log('Warning: PUBLIC_URL is not set (needed for gallery image links), e.g. https://admin.markazerohaniyat.com');
