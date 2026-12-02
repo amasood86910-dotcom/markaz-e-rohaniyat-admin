@@ -17,7 +17,7 @@ function createServer(store, opts = {}) {
   const hits = new Map(); // ip-based rate limits (in memory)
   const limited = (key, max, winMs) => { const n = Date.now(); let h = hits.get(key); if (!h || h.reset < n) { h = { c: 0, reset: n + winMs }; hits.set(key, h); } h.c++; if (hits.size > 5000) for (const [k, v] of hits) if (v.reset < n) hits.delete(k); return h.c > max; };
   const ipOf = (req) => { if (trustProxy) { const x = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(); if (x) return x.slice(0, 64); } return req.socket.remoteAddress || ''; };
-  const isHttps = (req) => !secure || (trustProxy ? req.headers['x-forwarded-proto'] === 'https' : !!req.socket.encrypted) || !secure;
+  const isHttps = (req) => !secure || (trustProxy ? req.headers['x-forwarded-proto'] !== 'http' : !!req.socket.encrypted);
 
   const send = (res, status, body, headers = {}) => { const isObj = typeof body === 'object' && !Buffer.isBuffer(body); const data = isObj ? JSON.stringify(body) : body;
     res.writeHead(status, { ...SEC, ...(isObj ? { 'Content-Type': 'application/json; charset=utf-8' } : {}), ...headers }); res.end(data); };
