@@ -79,6 +79,9 @@ function createServer(store, opts = {}) {
   R('GET', '/api/versions', 'editor', (c) => c.send(200, { versions: store.versions() }));
   R('POST', '/api/versions/:id/rollback', 'publisher', (c) => { const id = store.rollback(Number(c.p.id), c.s.username); store.audit(c.s.username, 'rollback', `to v${c.p.id} -> v${id}`, c.ip); c.send(200, { id, status: store.status() }); });
   R('GET', '/api/versions/:id/download', 'editor', (c) => { const v = store.version(Number(c.p.id)); if (!v) throw new HttpErr(404, 'Not found'); c.send(200, v.output_json, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="content-v${v.id}.json"` }); });
+  R('POST', '/api/import', 'publisher', async (c) => { const b = await readJson(c.req, 4e6); const o = b.content; if (!o || typeof o !== 'object' || Array.isArray(o)) throw new HttpErr(400, 'This is not a backup file');
+    const known = C.NAMES.filter((n) => o[n] !== undefined); if (!known.length) throw new HttpErr(400, 'No content found in this file');
+    store.importAll(o, c.s.username); store.audit(c.s.username, 'import', known.length + ' sections restored from a backup file', c.ip); c.send(200, { ok: true, sections: known.length, status: store.status() }); });
   R('GET', '/api/export', 'editor', (c) => { c.send(200, JSON.stringify(store.preview(), null, 1), { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="content-draft.json"' }); });
 
   // ---------- media ----------
