@@ -15,13 +15,15 @@ async function openMysql(env = process.env, driver) {
   if (!cfg.user || !cfg.database) return { enabled: false, reason: 'DB_USER / DB_NAME (or DB_USERNAME / DB_DATABASE) are not set' };
   let mysql = driver; if (!mysql) { try { mysql = require('mysql2/promise'); } catch { return { enabled: false, reason: 'the mysql2 package is not installed' }; } }
   let lastErr;
-  for (const ssl of [undefined, { minVersion: 'TLSv1.2' }]) {
+  // MySQL 8 refuses password login without encryption unless it hands out its RSA key, so try encrypted first.
+  for (const [mode, ssl] of [['TLS', { minVersion: 'TLSv1.2' }], ['TLS (certificate not verified)', { minVersion: 'TLSv1.2', rejectUnauthorized: false }], ['plain', undefined]]) {
     let pool;
     try {
       pool = mysql.createPool({ ...cfg, ssl, connectionLimit: 2, connectTimeout: 10000 });
       await pool.query('CREATE TABLE IF NOT EXISTS markaz_snapshots (k VARCHAR(32) NOT NULL PRIMARY KEY, saved_at BIGINT NOT NULL, bytes LONGBLOB NOT NULL)');
+      const c1 = await pool.getConnection(), c2 = await pool.getConnection(); c1.release(); c2.release(); // two real logins, as later saves will use
       return {
-        enabled: true, tls: !!ssl, key,
+        enabled: true, mode, key,
         async load() { let [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshots WHERE k = ?', [key]);
           if (!r || !r[0]) { try { [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshot WHERE id = 1'); } catch { r = []; } } // copy made by the first version of this feature
           return r && r[0] ? { savedAt: Number(r[0].saved_at), bytes: Buffer.from(r[0].bytes) } : null; },
@@ -37,7 +39,7 @@ async function openMysql(env = process.env, driver) {
 async function prepare(dataDir, env = process.env, driver) {
   const db = path.join(dataDir, 'markaz.db'); const p = await openMysql(env, driver);
   if (!p.enabled) return { persist: null, note: 'MySQL backup is OFF (' + p.reason + '): data lives on this server\'s disk only.' };
-  let note = 'MySQL backup is ON' + (p.tls ? ' (TLS)' : '') + ' [copy name ' + p.key + '].';
+  let note = 'MySQL backup is ON, connection: ' + p.mode + ' [copy name ' + p.key + '].';
   if (!fs.existsSync(db)) {
     let snap = null; try { snap = await p.load(); } catch (e) { return { persist: null, note: 'MySQL backup could not be read (' + (e.code || e.message) + '); starting with an empty database is NOT safe, so backup is disabled.', failed: true }; }
     if (snap) { for (const x of ['', '-wal', '-shm']) fs.rmSync(db + x, { force: true }); fs.writeFileSync(db, snap.bytes, { mode: 0o600 }); note += ` Database restored from the copy saved ${new Date(snap.savedAt).toISOString()}.`; }
