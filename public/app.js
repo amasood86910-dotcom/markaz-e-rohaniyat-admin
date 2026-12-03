@@ -13,6 +13,7 @@ async function api(method, url, body) {
 const fmt = (t) => t ? new Date(t).toLocaleString() : '';
 
 // ---------- schemas (what each content section looks like) ----------
+const formOpts = () => [['', 'None (show the list of forms instead)'], ...((draft && draft.forms) || []).map((f) => [f.id, `${f.t} · #${f.id}`])];
 const BI = (label, rows = 4) => ({ t: 'bi', label, rows });
 const T = (k, label, o = {}) => ({ k, t: 'text', label, ...o });
 const SCHEMA = {
@@ -21,8 +22,11 @@ const SCHEMA = {
   murshid: { label: 'مرشد کا تعارف', en: 'Murshid biography (verified text only)', t: 'obj', f: [{ k: 'bio', ...BI('Biography', 12) }] },
   wazaif: { label: 'وظائف', en: 'Wazaif / Zikr', t: 'list', title: (i) => (i.title_ur || i.title_en || '(untitled)') + (i.verified ? '' : '  · unverified'), blank: () => ({ title_ur: '', title_en: '', arabic: '', ur: '', en: '', ref: '', verified: false }),
     f: [T('title_ur', 'Title (Urdu)'), T('title_en', 'Title (English)'), { k: 'arabic', t: 'area', label: 'Arabic text', cls: 'ar', dir: 'rtl' }, { k: 'ur', t: 'area', label: 'Urdu meaning / instructions', dir: 'rtl' }, { k: 'en', t: 'area', label: 'English meaning / instructions' }, T('ref', 'Source / ijazat (required if verified)'), { k: 'verified', t: 'bool', label: 'Verified by the Khanqah (shows without the "unverified" notice)' }] },
-  library: { label: 'کتب خانہ', en: 'Library (books / links)', t: 'list', title: (i) => i.title || '(untitled)', blank: () => ({ title: '', category: '', url: '' }), f: [T('title', 'Title'), T('category', 'Category'), { k: 'url', t: 'text', label: 'Link (https://)', dir: 'ltr' }] },
-  media: { label: 'میڈیا', en: 'Media (videos / audio links)', t: 'list', title: (i) => i.title || '(untitled)', blank: () => ({ title: '', category: '', url: '' }), f: [T('title', 'Title'), T('category', 'Category'), { k: 'url', t: 'text', label: 'Link (https://)', dir: 'ltr' }] },
+  library: { label: 'اسلامی لائبریری', en: 'Library: books by category (bulk upload)', t: 'custom' },
+  media: { label: 'آڈیو و ویڈیو بیانات', en: 'Audio / video bayanat, hikayaat, malfoozat by category (bulk upload)', t: 'custom' },
+  menu_forms: { label: 'مینو کے فارمز', en: 'Home menu shortcuts: which form opens directly', t: 'obj', f: [
+    { k: 'guidance', t: 'select', label: 'روحانی رہنمائی (Spiritual guidance) opens this form', opts: formOpts },
+    { k: 'meeting', t: 'select', label: 'ملاقات و ٹوکن (Meetings & token) opens this form', opts: formOpts }] },
   announcements: { label: 'اعلانات', en: 'Announcements & events', t: 'list', title: (i) => (i.date ? i.date + ' · ' : '') + (i.title || '(untitled)'), blank: () => ({ title: '', type: 'Announcement', body: '', date: new Date().toISOString().slice(0, 10) }),
     f: [T('title', 'Title'), T('type', 'Type (e.g. Announcement, Event, Majlis)'), { k: 'date', t: 'date', label: 'Date' }, { k: 'body', t: 'area', label: 'Details', dir: 'auto' }] },
   forms: { label: 'فارمز', en: 'Forms (open inside the app; they keep their own database)', t: 'list', title: (i) => (i.t || '(untitled)') + ' · #' + (i.id || ''), blank: () => ({ id: '', t: '', d: '', n: [], f: [], u: 'https://' }),
@@ -39,7 +43,7 @@ const SCHEMA = {
     f: [{ k: 'g', t: 'date', label: 'Gregorian date of the 1st of the Hijri month' }, { k: 'y', t: 'num', label: 'Hijri year', min: 1400, max: 1600 }, { k: 'm', t: 'num', label: 'Hijri month (1=Muharram … 12=Dhul Hijjah)', min: 1, max: 12 }] },
 };
 function info(label, en) { return { label, en: en + ' (verified text only)', t: 'list', title: (i) => (i.h && (i.h.ur || i.h.en)) || '(untitled)', blank: () => ({ h: { ur: '', en: '' }, x: { ur: '', en: '' } }), f: [{ k: 'h', ...BI('Heading', 2) }, { k: 'x', ...BI('Text', 8) }] }; }
-const ORDER = ['daily_message', 'khanqah', 'murshid', 'wazaif', 'silsila', 'library', 'media', 'announcements', 'forms', 'amaliyat', 'bayat', 'taweezat', 'gallery', 'bank', 'quran_tr', 'hijri_anchors'];
+const ORDER = ['daily_message', 'khanqah', 'murshid', 'wazaif', 'silsila', 'library', 'media', 'announcements', 'forms', 'menu_forms', 'amaliyat', 'bayat', 'taweezat', 'gallery', 'bank', 'quran_tr', 'hijri_anchors'];
 
 // ---------- generic editor ----------
 function field(sc, obj, key, onChange) {
@@ -51,7 +55,7 @@ function field(sc, obj, key, onChange) {
     case 'num': return lab(h('input', { type: 'number', value: obj[key] ?? '', min: sc.min, max: sc.max, onchange: (e) => set(Number(e.target.value)) }));
     case 'area': return lab(h('textarea', { class: sc.cls || '', dir: sc.dir || 'auto', onchange: (e) => set(e.target.value) }, obj[key] ?? ''));
     case 'bool': return h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!obj[key], onchange: (e) => set(e.target.checked) }), ' ', sc.label);
-    case 'select': { const s = h('select', { onchange: (e) => set(e.target.value) }, sc.opts.map(([v, t]) => h('option', { value: v, selected: (obj[key] || '') === v }, t))); return lab(s); }
+    case 'select': { const o = [...(typeof sc.opts === 'function' ? sc.opts() : sc.opts)]; const cur = obj[key] || ''; if (cur && !o.some(([v]) => v === cur)) o.push([cur, cur + ' (not found)']); const s = h('select', { onchange: (e) => set(e.target.value) }, o.map(([v, t]) => h('option', { value: v, selected: cur === v }, t))); return lab(s); }
     case 'lines': return lab(h('textarea', { dir: 'auto', onchange: (e) => set(e.target.value.split('\n').map((x) => x.trim()).filter(Boolean)) }, (obj[key] || []).join('\n')));
     case 'json': { const ta = h('textarea', { class: 'code', spellcheck: 'false', onchange: (e) => { try { set(JSON.parse(e.target.value || '[]')); ta.style.outline = ''; } catch { ta.style.outline = '2px solid #b3261e'; toast('Fields: invalid JSON', true); } } }, JSON.stringify(obj[key] ?? [], null, 1)); return lab(ta); }
     case 'bi': { obj[key] = obj[key] && typeof obj[key] === 'object' ? obj[key] : { ur: '', en: '' }; const v = obj[key];
@@ -120,12 +124,97 @@ async function dashboard() {
 }
 async function editSection(name) {
   const sc = SCHEMA[name]; if (!sc) return (location.hash = '#/'); await loadDraft();
+  if (name === 'library' || name === 'media') return catEditor(name);
   const holder = { v: JSON.parse(JSON.stringify(draft[name])) }; let dirty = false; const st = h('span', { class: 'mu' }, 'Saved');
   const mark = () => { dirty = true; st.textContent = 'Unsaved changes'; st.className = 'dirty'; };
   const body = sc.t === 'gallery' ? galleryEd(holder, 'v', mark) : field({ ...sc, label: '' }, holder, 'v', mark);
   const save = h('button', { onclick: async () => { try { const r = await api('PUT', '/api/draft/' + name, { value: holder.v }); holder.v = r.value; status = r.status; dirty = false; st.textContent = 'Saved to draft ✔ (publish from Dashboard to send to the app)'; st.className = 'mu'; toast('Saved'); window.onbeforeunload = null; } catch (e) { toast(e.message, true); } } }, 'Save draft');
   window.onbeforeunload = () => (dirty ? 'Unsaved changes' : undefined);
   shell('#/', h('p', null, h('a', { href: '#/' }, '← Dashboard')), h('div', { class: 'card' }, h('h2', null, sc.label), h('p', { class: 'mu' }, sc.en), body), h('div', { class: 'bar' }, save, st));
+}
+
+// ---------- library / media: categories + bulk upload ----------
+const arabicRe = /[\u0600-\u06FF]/;
+const slug = (x) => ((x || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'c') + '-' + Math.random().toString(36).slice(2, 6);
+function parseTable(text) {
+  text = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  const first = text.split('\n').find((l) => l.trim()) || ''; const cnt = (d) => first.split(d).length - 1;
+  const delim = cnt('\t') ? '\t' : cnt('|') ? '|' : cnt(',') ? ',' : '\t';
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) { const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"' && cell === '') q = true;
+    else if (c === delim) { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell); cell = ''; rows.push(row); row = []; }
+    else cell += c; }
+  row.push(cell); rows.push(row);
+  return rows.map((r) => r.map((x) => x.trim())).filter((r) => r.some(Boolean));
+}
+const HN = { title: ['title', 'عنوان', 'name'], category: ['category', 'کیٹیگری', 'زمرہ'], url: ['url', 'link', 'لنک'], text: ['text', 'متن'], author: ['author', 'مصنف'] };
+const isHttps = (u) => { try { return new URL(u).protocol === 'https:'; } catch { return false; } };
+function catEditor(kind) {
+  const lib = kind === 'library'; const sc = SCHEMA[kind];
+  const cats = JSON.parse(JSON.stringify(draft[kind + '_categories'] || [])); const items = JSON.parse(JSON.stringify(draft[kind] || []));
+  let dirty = false, flt = '__all', q = '', limit = 50, pending = null; const st = h('span', { class: 'mu' }, 'Saved');
+  const mark = () => { dirty = true; st.textContent = 'Unsaved changes'; st.className = 'dirty'; };
+  const cname = (c) => (c ? c.ur || c.en : '');
+  const catOf = (v) => { const k = (v || '').trim().toLowerCase(); return k ? cats.find((c) => c.id === v || (c.ur || '').toLowerCase() === k || (c.en || '').toLowerCase() === k) : null; };
+  const catSel = (cur, onc, extra = []) => { const o = [...extra, ...cats.map((c) => [c.id, cname(c)])]; if (cur && !cats.some((c) => c.id === cur) && !extra.some(([v]) => v === cur)) o.push([cur, cur + ' (not in list)']); return h('select', { onchange: (e) => onc(e.target.value) }, o.map(([v, t]) => h('option', { value: v, selected: cur === v }, t))); };
+  const catBox = h('div'), bulkBox = h('div'), listBox = h('div');
+  const drawCats = () => catBox.replaceChildren(...cats.map((c, i) => { const n = items.filter((x) => x.category === c.id).length;
+    return h('div', { class: 'row rowg catrow' }, h('span', null, i + 1 + '.'),
+      h('input', { type: 'text', dir: 'rtl', placeholder: 'نام (اردو)', value: c.ur || '', maxlength: 100, onchange: (e) => { c.ur = e.target.value; mark(); drawBulk(); drawList(); } }),
+      h('input', { type: 'text', dir: 'ltr', placeholder: 'Name (English)', value: c.en || '', maxlength: 100, onchange: (e) => { c.en = e.target.value; mark(); drawBulk(); drawList(); } }),
+      h('span', { class: 'mu' }, n + ' items'),
+      [['↑', -1], ['↓', 1]].map(([t, d]) => h('button', { class: 'sec2 sm', type: 'button', onclick: () => { const j = i + d; if (j < 0 || j >= cats.length) return; [cats[i], cats[j]] = [cats[j], cats[i]]; mark(); drawAll(); } }, t)),
+      h('button', { class: 'danger sm', type: 'button', onclick: () => { if (!confirm(`Delete category "${cname(c)}"?` + (n ? ` Its ${n} items will become uncategorised (they are not deleted).` : ''))) return; items.forEach((x) => { if (x.category === c.id) x.category = ''; }); cats.splice(i, 1); mark(); drawAll(); } }, '✕')); }),
+    h('button', { class: 'sec2', type: 'button', onclick: () => { cats.push({ id: slug(''), ur: '', en: '' }); mark(); drawCats(); } }, '+ Add category'));
+  const drawBulk = () => {
+    const file = h('input', { type: 'file', accept: '.csv,.tsv,.txt,text/csv,text/plain' }); const ta = h('textarea', { class: 'code', rows: 6, spellcheck: 'false', dir: 'auto', placeholder: lib ? 'Title | Category | https://link | Author\nOr just: Title | https://link  (and choose a category below)' : 'Title | Category | https://link | Text (optional)\nOr just: Title | https://link  (and choose a category below)' });
+    file.onchange = () => { const f = file.files[0]; if (!f) return; if (f.size > 3e6) return toast('File too large (max 3 MB)', true); const r = new FileReader(); r.onload = () => { ta.value = String(r.result); }; r.readAsText(f, 'utf-8'); };
+    const sel = catSel('__col', () => {}, [['__col', 'Use the category column in the file / text']]);
+    const out = h('div');
+    const preview = h('button', { type: 'button', onclick: () => {
+      let rows = parseTable(ta.value || ''); if (!rows.length) return toast('Nothing to add. Paste rows or choose a file first.', true);
+      const head = rows[0].map((x) => x.toLowerCase()); let cols = null;
+      if (head.some((x) => HN.title.includes(x))) { cols = {}; head.forEach((x, i) => { for (const k in HN) if (HN[k].includes(x) && cols[k] === undefined) cols[k] = i; }); rows = rows.slice(1); }
+      const forced = sel.value !== '__col' ? sel.value : null; const newCats = []; const ok = [], bad = []; const seen = new Set(items.map((x) => (x.title + '|' + x.url).toLowerCase())); let dup = 0;
+      rows.forEach((r, n) => { let o;
+        if (cols) o = { title: r[cols.title] || '', category: r[cols.category] || '', url: r[cols.url] || '', text: r[cols.text] || '', author: r[cols.author] || '' };
+        else { const hasCat = !/^https?:\/\//i.test(r[1] || ''); const e = hasCat ? r[3] : r[2]; o = { title: r[0] || '', category: hasCat ? r[1] || '' : '', url: hasCat ? r[2] || '' : r[1] || '', text: lib ? '' : e || '', author: lib ? e || '' : '' }; }
+        const why = !o.title ? 'no title' : o.title.length > 200 ? 'title too long' : o.url && !isHttps(o.url) ? 'link must start with https://' : lib && !o.url ? 'no link' : !lib && !o.url && !o.text ? 'no link or text' : null;
+        if (why) return bad.push(`Row ${n + 1 + (cols ? 1 : 0)}: ${why} (${o.title.slice(0, 40)})`);
+        let cid = '';
+        if (forced) cid = forced; else if (o.category) { let c = catOf(o.category) || newCats.find((x) => (x.ur || x.en).toLowerCase() === o.category.toLowerCase()); if (!c) { c = { id: slug(arabicRe.test(o.category) ? '' : o.category), [arabicRe.test(o.category) ? 'ur' : 'en']: o.category }; newCats.push(c); } cid = c.id; }
+        const k = (o.title + '|' + o.url).toLowerCase(); if (seen.has(k)) { dup++; return; } seen.add(k);
+        ok.push(lib ? { title: o.title, category: cid, author: o.author, url: o.url } : { title: o.title, category: cid, url: o.url, text: o.text }); });
+      pending = { ok, bad, newCats }; out.replaceChildren(h('div', { class: 'card' }, h('b', null, `${ok.length} ready to add`), dup ? h('div', { class: 'mu' }, `${dup} duplicates skipped (same title and link already exist).`) : null,
+        newCats.length ? h('div', { class: 'mu' }, 'New categories will be created: ' + newCats.map((c) => c.ur || c.en).join('، ')) : null,
+        bad.length ? h('div', { class: 'tag bad blk' }, `${bad.length} rows have problems and will be skipped:`, h('ul', null, bad.slice(0, 8).map((x) => h('li', null, x)), bad.length > 8 ? h('li', null, `…and ${bad.length - 8} more`) : null)) : null,
+        ok.length ? h('button', { type: 'button', onclick: () => { if (items.length + pending.ok.length > 3000) return toast('Limit is 3000 items', true); cats.push(...pending.newCats); items.push(...pending.ok); toast(`${pending.ok.length} items added. Press Save draft.`); pending = null; mark(); drawAll(); } }, `Add ${ok.length} items`) : null)); } }, 'Check rows');
+    const tpl = h('a', { class: 'btn', href: '#', onclick: (e) => { e.preventDefault(); const csv = '﻿' + (lib ? 'title,category,url,author\n"Example book","' + (cname(cats[0]) || 'Category') + '",https://example.com/book.pdf,"Author name"\n' : 'title,category,url,text\n"Example audio","' + (cname(cats[0]) || 'Category') + '",https://example.com/audio.mp3,\n"Example hikayat","' + (cname(cats[2]) || 'Category') + '",,"Text of the story here"\n'); const a = h('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), download: kind + '-template.csv' }); document.body.append(a); a.click(); a.remove(); } }, 'Download CSV template');
+    bulkBox.replaceChildren(h('p', { class: 'mu' }, 'One item per line, separated by | or comma or tab (or upload a CSV from Excel). Links must be https://. ' + (lib ? '' : 'For hikayaat / malfoozat you can put the text instead of a link.')), ta, h('div', { class: 'row' }, file, tpl), h('label', null, 'Category for these rows'), sel, h('p'), preview, out); };
+  const drawList = () => {
+    const f = h('select', { onchange: (e) => { flt = e.target.value; limit = 50; drawList(); } }, [['__all', `All (${items.length})`], ['', `Uncategorised (${items.filter((x) => !catOf(x.category)).length})`], ...cats.map((c) => [c.id, `${cname(c)} (${items.filter((x) => x.category === c.id).length})`])].map(([v, t]) => h('option', { value: v, selected: flt === v }, t)));
+    const s = h('input', { type: 'search', placeholder: 'Search title…', value: q, onchange: (e) => { q = e.target.value; limit = 50; drawList(); } });
+    const shown = items.map((it, i) => [it, i]).filter(([it]) => (flt === '__all' || (flt === '' ? !catOf(it.category) : it.category === flt)) && (!q || (it.title || '').toLowerCase().includes(q.toLowerCase())));
+    const rows = shown.slice(0, limit).map(([it, i]) => { const d = h('details', { class: 'item' }); const t = h('span', { class: 't' }, it.title || '(untitled)');
+      const lab = (txt, el) => h('div', null, h('label', null, txt), el);
+      const inp = (k, o = {}) => h('input', { type: 'text', value: it[k] || '', maxlength: 2000, dir: o.dir || 'auto', onchange: (e) => { it[k] = e.target.value; if (k === 'title') t.textContent = it.title || '(untitled)'; mark(); } });
+      d.append(h('summary', null, h('span', null, i + 1 + '.'), t, h('span', { class: 'mu' }, cname(catOf(it.category)) || ''), h('span', { class: 'tools' }, h('button', { class: 'danger sm', type: 'button', onclick: (e) => { e.preventDefault(); if (confirm('Delete this item?')) { items.splice(i, 1); mark(); drawAll(); } } }, '✕'))),
+        h('div', { class: 'body' }, lab('Title', inp('title')), lab('Category', catSel(catOf(it.category) ? catOf(it.category).id : it.category || '', (v) => { it.category = v; mark(); drawCats(); }, [['', '— none —']])), lib ? lab('Author (optional)', inp('author')) : null,
+          lab('Link (https://)' + (lib ? '' : ' — audio / video / page'), inp('url', { dir: 'ltr' })), lib ? null : lab('Text (for hikayaat / malfoozat; optional if there is a link)', h('textarea', { dir: 'auto', rows: 6, onchange: (e) => { it.text = e.target.value; mark(); } }, it.text || '')))); return d; });
+    listBox.replaceChildren(...[h('div', { class: 'row rowg' }, f, s, h('span', { class: 'mu' }, `${shown.length} shown`),
+      shown.length && flt !== '__all' ? h('button', { class: 'danger sm', type: 'button', onclick: () => { if (!confirm(`Delete all ${shown.length} items shown here? This cannot be undone before you save.`)) return; const del = new Set(shown.map(([, i]) => i)); const keep = items.filter((_, i) => !del.has(i)); items.length = 0; items.push(...keep); mark(); drawAll(); } }, 'Delete all shown') : null),
+      ...rows, shown.length > limit ? h('button', { class: 'sec2', type: 'button', onclick: () => { limit += 100; drawList(); } }, `Show more (${shown.length - limit} left)`) : null, h('button', { class: 'sec2', type: 'button', onclick: () => { items.unshift({ title: '', category: flt !== '__all' ? flt : '', ...(lib ? { author: '', url: 'https://' } : { url: '', text: '' }) }); mark(); flt = '__all'; q = ''; drawAll(); const d0 = listBox.querySelector('details'); if (d0) d0.open = true; } }, '+ Add one item')].filter(Boolean)); };
+  const drawAll = () => { drawCats(); drawBulk(); drawList(); };
+  const save = h('button', { onclick: async () => { try { await api('PUT', `/api/draft/${kind}_categories`, { value: cats }); const r = await api('PUT', '/api/draft/' + kind, { value: items }); status = r.status; dirty = false; st.textContent = 'Saved to draft ✔ (publish from Dashboard to send to the app)'; st.className = 'mu'; toast('Saved'); window.onbeforeunload = null; } catch (e) { toast(e.message, true); } } }, 'Save draft');
+  window.onbeforeunload = () => (dirty ? 'Unsaved changes' : undefined);
+  drawAll();
+  shell('#/', h('p', null, h('a', { href: '#/' }, '← Dashboard')), h('div', { class: 'card' }, h('h2', null, sc.label), h('p', { class: 'mu' }, sc.en)),
+    h('div', { class: 'card' }, h('h3', null, '1. Categories'), h('p', { class: 'mu' }, lib ? 'These appear as a dropdown in the app Library. Add, rename, reorder.' : 'These appear as the buttons at the top of the Audio & Video page, in this order.'), catBox),
+    h('div', { class: 'card' }, h('h3', null, '2. Bulk add'), bulkBox),
+    h('div', { class: 'card' }, h('h3', null, '3. Items'), listBox), h('div', { class: 'bar' }, save, st));
 }
 async function images() {
   const { media } = await api('GET', '/api/media'); const file = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
