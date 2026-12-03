@@ -31,3 +31,5 @@ table{width:100%;border-collapse:collapse;font-size:.88rem}th,td{text-align:left
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#222;color:#fff;padding:9px 16px;border-radius:99px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:50;max-width:90vw}#toast.on{opacity:1}#toast.bad{background:var(--red)}
 .dirty{color:#7a5a00;font-weight:600}
 a{color:var(--g2)}
+
+.rowg{gap:8px;align-items:center;flex-wrap:wrap}.catrow{margin:6px 0}.blk{display:block;margin:6px 0}
