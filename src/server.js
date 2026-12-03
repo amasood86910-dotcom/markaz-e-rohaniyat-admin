@@ -17,6 +17,7 @@ function createServer(store, opts = {}) {
   const hits = new Map(); // ip-based rate limits (in memory)
   const limited = (key, max, winMs) => { const n = Date.now(); let h = hits.get(key); if (!h || h.reset < n) { h = { c: 0, reset: n + winMs }; hits.set(key, h); } h.c++; if (hits.size > 5000) for (const [k, v] of hits) if (v.reset < n) hits.delete(k); return h.c > max; };
   const ipOf = (req) => { if (trustProxy) { const x = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(); if (x) return x.slice(0, 64); } return req.socket.remoteAddress || ''; };
+  // Behind the host's TLS proxy: refuse only when the proxy says the browser used plain http. Internal health checks carry no header and must pass.
   const isHttps = (req) => !secure || (trustProxy ? req.headers['x-forwarded-proto'] !== 'http' : !!req.socket.encrypted);
 
   const send = (res, status, body, headers = {}) => { const isObj = typeof body === 'object' && !Buffer.isBuffer(body); const data = isObj ? JSON.stringify(body) : body;
@@ -71,7 +72,7 @@ function createServer(store, opts = {}) {
   // ---------- content ----------
   R('GET', '/api/draft', 'editor', (c) => c.send(200, { draft: store.getDraft(), meta: store.draftMeta(), status: store.status() }));
   R('PUT', '/api/draft/:section', 'editor', async (c) => { if (!C.NAMES.includes(c.p.section)) throw new HttpErr(404, 'Unknown section');
-    const b = await readJson(c.req); const v = store.putSection(c.p.section, b.value, c.s.username); store.audit(c.s.username, 'draft.save', c.p.section, c.ip); c.send(200, { value: v, status: store.status() }); });
+    const b = await readJson(c.req, 4e6); const v = store.putSection(c.p.section, b.value, c.s.username); store.audit(c.s.username, 'draft.save', c.p.section, c.ip); c.send(200, { value: v, status: store.status() }); });
   R('GET', '/api/preview', 'editor', (c) => { try { c.send(200, store.preview()); } catch (e) { throw new HttpErr(400, e.message); } });
   R('POST', '/api/publish', 'publisher', async (c) => { const b = await readJson(c.req, 5000); let id; try { id = store.publish(c.s.username, b.note); } catch (e) { throw new HttpErr(400, 'Cannot publish: ' + e.message); }
     store.audit(c.s.username, 'publish', `v${id} ${String(b.note || '').slice(0, 100)}`, c.ip); c.send(200, { id, status: store.status() }); });
