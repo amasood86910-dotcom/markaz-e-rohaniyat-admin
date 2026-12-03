@@ -14,7 +14,7 @@ async function openMysql(env = process.env, driver) {
   for (const ssl of [undefined, { minVersion: 'TLSv1.2' }]) {
     let pool;
     try {
-      pool = mysql.createPool({ ...cfg, ssl, connectionLimit: 2, connectTimeout: 10000, maxAllowedPacket: undefined });
+      pool = mysql.createPool({ ...cfg, ssl, connectionLimit: 2, connectTimeout: 10000 });
       await pool.query('CREATE TABLE IF NOT EXISTS markaz_snapshot (id TINYINT NOT NULL PRIMARY KEY, saved_at BIGINT NOT NULL, bytes LONGBLOB NOT NULL)');
       return {
         enabled: true, tls: !!ssl,
@@ -42,13 +42,13 @@ async function prepare(dataDir, env = process.env, driver) {
 
 // After the store is open: save a consistent copy whenever something changed (checked every few seconds).
 function startSnapshots(store, persist, dataDir, { every = 15000, log = console.log } = {}) {
-  const tmp = path.join(dataDir, 'snapshot.tmp'); let last = -1, busy = false, timer;
+  const tmp = path.join(dataDir, 'snapshot.tmp'); let last = -1, busy = false, timer; const info = { savedAt: 0, bytes: 0, error: '' };
   const once = async (force) => {
     if (busy) return; const tc = Number(store.db.prepare('SELECT total_changes() AS n').get().n); if (!force && tc === last) return; busy = true;
-    try { fs.rmSync(tmp, { force: true }); store.db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`); const buf = fs.readFileSync(tmp); fs.rmSync(tmp, { force: true }); await persist.save(buf); last = tc; }
-    catch (e) { log('MySQL backup failed: ' + (e.code || e.message)); } finally { busy = false; }
+    try { fs.rmSync(tmp, { force: true }); store.db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`); const buf = fs.readFileSync(tmp); fs.rmSync(tmp, { force: true }); await persist.save(buf); last = tc; info.savedAt = Date.now(); info.bytes = buf.length; info.error = ''; }
+    catch (e) { info.error = String(e.code || e.message); log('MySQL backup failed: ' + info.error); } finally { busy = false; }
   };
   timer = setInterval(() => once(false), every); timer.unref();
-  return { now: () => once(true), stop: () => clearInterval(timer) };
+  return { now: () => once(true), stop: () => clearInterval(timer), info };
 }
 module.exports = { prepare, startSnapshots, openMysql, cfgFrom };
