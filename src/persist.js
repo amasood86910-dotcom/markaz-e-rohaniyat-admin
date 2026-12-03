@@ -1,11 +1,15 @@
 'use strict';
 // Keeps a copy of the whole SQLite database inside the hosting's managed MySQL, because the web host
 // wipes the app folder on every publish. Optional: with no DB_* variables the panel runs exactly as before.
-const fs = require('node:fs'), path = require('node:path');
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 
 const cfgFrom = (env) => env.DB_HOST ? { host: env.DB_HOST, port: Number(env.DB_PORT) || 3306, user: env.DB_USER || env.DB_USERNAME, password: env.DB_PASSWORD, database: env.DB_NAME || env.DB_DATABASE } : null;
 
+// Each app (preview / live) keeps its own copy, named after its PUBLIC_URL, so two apps sharing one MySQL database never overwrite each other.
+const snapKey = (env) => env.SNAPSHOT_KEY || crypto.createHash('sha1').update(String(env.PUBLIC_URL || 'default').replace(/\/+$/, '').toLowerCase()).digest('hex').slice(0, 12);
+
 async function openMysql(env = process.env, driver) {
+  const key = snapKey(env);
   const cfg = cfgFrom(env);
   if (!cfg) return { enabled: false, reason: 'DB_HOST is not set' };
   if (!cfg.user || !cfg.database) return { enabled: false, reason: 'DB_USER / DB_NAME (or DB_USERNAME / DB_DATABASE) are not set' };
@@ -15,11 +19,13 @@ async function openMysql(env = process.env, driver) {
     let pool;
     try {
       pool = mysql.createPool({ ...cfg, ssl, connectionLimit: 2, connectTimeout: 10000 });
-      await pool.query('CREATE TABLE IF NOT EXISTS markaz_snapshot (id TINYINT NOT NULL PRIMARY KEY, saved_at BIGINT NOT NULL, bytes LONGBLOB NOT NULL)');
+      await pool.query('CREATE TABLE IF NOT EXISTS markaz_snapshots (k VARCHAR(32) NOT NULL PRIMARY KEY, saved_at BIGINT NOT NULL, bytes LONGBLOB NOT NULL)');
       return {
-        enabled: true, tls: !!ssl,
-        async load() { const [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshot WHERE id = 1'); return r && r[0] ? { savedAt: Number(r[0].saved_at), bytes: Buffer.from(r[0].bytes) } : null; },
-        async save(buf) { await pool.execute('REPLACE INTO markaz_snapshot (id, saved_at, bytes) VALUES (1, ?, ?)', [Date.now(), buf]); },
+        enabled: true, tls: !!ssl, key,
+        async load() { let [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshots WHERE k = ?', [key]);
+          if (!r || !r[0]) { try { [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshot WHERE id = 1'); } catch { r = []; } } // copy made by the first version of this feature
+          return r && r[0] ? { savedAt: Number(r[0].saved_at), bytes: Buffer.from(r[0].bytes) } : null; },
+        async save(buf) { await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) VALUES (?, ?, ?)', [key, Date.now(), buf]); },
         async close() { try { await pool.end(); } catch {} },
       };
     } catch (e) { lastErr = e; try { pool && await pool.end(); } catch {} }
@@ -31,7 +37,7 @@ async function openMysql(env = process.env, driver) {
 async function prepare(dataDir, env = process.env, driver) {
   const db = path.join(dataDir, 'markaz.db'); const p = await openMysql(env, driver);
   if (!p.enabled) return { persist: null, note: 'MySQL backup is OFF (' + p.reason + '): data lives on this server\'s disk only.' };
-  let note = 'MySQL backup is ON' + (p.tls ? ' (TLS)' : '') + '.';
+  let note = 'MySQL backup is ON' + (p.tls ? ' (TLS)' : '') + ' [copy name ' + p.key + '].';
   if (!fs.existsSync(db)) {
     let snap = null; try { snap = await p.load(); } catch (e) { return { persist: null, note: 'MySQL backup could not be read (' + (e.code || e.message) + '); starting with an empty database is NOT safe, so backup is disabled.', failed: true }; }
     if (snap) { for (const x of ['', '-wal', '-shm']) fs.rmSync(db + x, { force: true }); fs.writeFileSync(db, snap.bytes, { mode: 0o600 }); note += ` Database restored from the copy saved ${new Date(snap.savedAt).toISOString()}.`; }
