@@ -37,8 +37,15 @@ const SECTIONS = {
     if (!o.title_ur && !o.title_en) throw new VErr(`${L}: a title is required`);
     if (o.verified && !o.ref) throw new VErr(`${L}: a verified wazifa must name its source/ijazat`);
     return o; }),
-  library: (v) => linkList(v, 'Library'),
-  media: (v) => linkList(v, 'Media'),
+  library_categories: (v) => catList(v, 'Library category'),
+  media_categories: (v) => catList(v, 'Media category'),
+  library: (v) => arr(v, 3000, 'Library').map((x, i) => { x = obj(x, 'Book'); const L = `Book #${i + 1}`;
+    return { title: str(x.title, 200, L + ' title', { req: true }), category: str(x.category, 100, L + ' category'), author: str(x.author, 200, L + ' author'), url: url(x.url, L + ' link', { req: true }) }; }),
+  media: (v) => arr(v, 3000, 'Media').map((x, i) => { x = obj(x, 'Item'); const L = `Media #${i + 1}`;
+    const o = { title: str(x.title, 200, L + ' title', { req: true }), category: str(x.category, 100, L + ' category'), url: url(x.url, L + ' link'), text: str(x.text, 20000, L + ' text', { multi: true }) };
+    if (!o.url && !o.text) throw new VErr(`${L}: add a link or some text`);
+    return o; }),
+  menu_forms: (v) => { v = obj(v, 'Menu forms'); return { guidance: str(v.guidance, 20, 'Spiritual guidance form'), meeting: str(v.meeting, 20, 'Meetings & token form') }; },
   announcements: (v) => arr(v, 200, 'Announcements').map((a, i) => { a = obj(a, 'Announcement'); const L = `Announcement #${i + 1}`;
     return { title: str(a.title, 200, L + ' title', { req: true }), type: str(a.type, 40, L + ' type'), body: str(a.body, 4000, L + ' body', { multi: true }), date: dateStr(a.date, L + ' date') }; }),
   forms: (v) => arr(v, 40, 'Forms').map((f, i) => { f = obj(f, 'Form'); const L = `Form #${i + 1}`;
@@ -64,10 +71,15 @@ const SECTIONS = {
     if (!Number.isInteger(m) || m < 1 || m > 12) throw new VErr(`Anchor #${i + 1}: month 1-12`);
     return { g, y, m }; }).sort((a, b) => (a.g < b.g ? -1 : 1)),
 };
-function linkList(v, name) { return arr(v, 500, name).map((x, i) => { x = obj(x, 'Item'); const L = `${name} #${i + 1}`; return { title: str(x.title, 200, L + ' title', { req: true }), category: str(x.category, 100, L + ' category'), url: url(x.url, L + ' link') }; }); }
+function catList(v, name) { const seen = new Set(); return arr(v, 100, name).map((c, i) => { c = obj(c, 'Category'); const L = `${name} #${i + 1}`;
+  const o = { id: str(c.id, 40, L + ' id', { req: true }), ur: str(c.ur, 100, L + ' name (Urdu)'), en: str(c.en, 100, L + ' name (English)') };
+  if (!/^[a-z0-9_-]{1,40}$/.test(o.id)) throw new VErr(`${L}: invalid id`);
+  if (seen.has(o.id)) throw new VErr(`${L}: duplicate id`); seen.add(o.id);
+  if (!o.ur && !o.en) throw new VErr(`${L}: a name is required`);
+  return o; }); }
 function infoList(v, name) { return arr(v, 300, name).map((x, i) => { x = obj(x, 'Item'); const L = `${name} #${i + 1}`; return { h: bi(x.h, 300, L + ' heading'), x: bi(x.x, 12000, L + ' text') }; }); }
 
-const DEFAULTS = { daily_message: { ur: '', en: '' }, khanqah: { ur: '', en: '' }, bank: { ur: '', en: '' }, murshid: { bio: { ur: '', en: '' } }, wazaif: [], library: [], media: [], announcements: [], forms: [], silsila: [], amaliyat: [], bayat: [], taweezat: [], gallery: [], quran_tr: 'ur.jalandhry', hijri_anchors: [] };
+const DEFAULTS = { daily_message: { ur: '', en: '' }, khanqah: { ur: '', en: '' }, bank: { ur: '', en: '' }, murshid: { bio: { ur: '', en: '' } }, wazaif: [], library: [], media: [], library_categories: [{ id: 'quran', ur: 'قرآن', en: 'Quran' }, { id: 'hadith', ur: 'حدیث', en: 'Hadith' }, { id: 'fiqh', ur: 'فقہ', en: 'Fiqh' }, { id: 'tasawwuf', ur: 'تصوف', en: 'Tasawwuf' }], media_categories: [{ id: 'audio', ur: 'آڈیو بیانات', en: 'Audio Bayanat' }, { id: 'video', ur: 'ویڈیو بیانات', en: 'Video Bayanat' }, { id: 'hikayat', ur: 'حکایات', en: 'Hikayaat' }, { id: 'malfoozat', ur: 'ملفوظات', en: 'Malfoozat' }], menu_forms: { guidance: '12867', meeting: '12867' }, announcements: [], forms: [], silsila: [], amaliyat: [], bayat: [], taweezat: [], gallery: [], quran_tr: 'ur.jalandhry', hijri_anchors: [] };
 const NAMES = Object.keys(SECTIONS);
 const clean = (name, v) => { if (!SECTIONS[name]) throw new VErr('Unknown section'); return SECTIONS[name](v); };
 const cleanAll = (draft) => { const o = {}; for (const n of NAMES) o[n] = clean(n, draft[n] === undefined ? DEFAULTS[n] : draft[n]); return o; };
