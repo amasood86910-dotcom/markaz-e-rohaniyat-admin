@@ -82,6 +82,11 @@ const SECTIONS = {
   hamd: (v) => sxList(v, 'Hamd', false),
   naat: (v) => sxList(v, 'Naat', false),
   seerat: (v) => sxList(v, 'Seerat', true),
+  rh_notes: (v) => arr(v, 600, 'Ruhaniyat notes').map((x, i) => { x = obj(x, 'Note'); const L = `Note #${i + 1}`;
+    const o = { k: str(x.k, 80, L + ' key'), ur: str(x.ur, 8000, L + ' text (Urdu)', { multi: true }), en: str(x.en, 8000, L + ' text (English)', { multi: true }), src: str(x.src, 300, L + ' source') };
+    if (!/^[a-z]+(-[a-z0-9]+)*$/.test(o.k)) throw new VErr(`${L}: key must look like manzil-1, burj-0, adad-5, hour-Sun, rijal-12, rishta-fire-water`);
+    if (!o.ur && !o.en) throw new VErr(`${L}: text is required`);
+    return o; }),
   faq: (v) => arr(v, 300, 'FAQ').map((x, i) => { x = obj(x, 'FAQ'); const L = `FAQ #${i + 1}`;
     const o = { q_ur: str(x.q_ur, 500, L + ' question (Urdu)'), q_en: str(x.q_en, 500, L + ' question (English)'), a_ur: str(x.a_ur, 8000, L + ' answer (Urdu)', { multi: true }), a_en: str(x.a_en, 8000, L + ' answer (English)', { multi: true }) };
     if (!o.q_ur && !o.q_en) throw new VErr(`${L}: a question is required`);
@@ -125,7 +130,7 @@ function catList(v, name) { const seen = new Set(); return arr(v, 100, name).map
   return o; }); }
 function infoList(v, name) { return arr(v, 300, name).map((x, i) => { x = obj(x, 'Item'); const L = `${name} #${i + 1}`; return { h: bi(x.h, 300, L + ' heading'), x: bi(x.x, 12000, L + ' text') }; }); }
 
-const DEFAULTS = { daily_message: { ur: '', en: '' }, khanqah: { ur: '', en: '' }, bank: { ur: '', en: '' }, murshid: { bio: { ur: '', en: '' } }, wazaif: [], library: [], media: [], names_allah: [], names_nabi: [], duas: [], dua_categories: [], ibadat: [], ibadat_groups: [], hamd: [], hamd_groups: [], naat: [], naat_groups: [], seerat: [], seerat_groups: [], faq: [], social_links: [], zakat_rates: { silver_tola: '', gold_tola: '', updated: '' }, library_categories: [{ id: 'quran', ur: 'قرآن', en: 'Quran' }, { id: 'hadith', ur: 'حدیث', en: 'Hadith' }, { id: 'fiqh', ur: 'فقہ', en: 'Fiqh' }, { id: 'tasawwuf', ur: 'تصوف', en: 'Tasawwuf' }], media_categories: [{ id: 'audio', ur: 'آڈیو بیانات', en: 'Audio Bayanat' }, { id: 'video', ur: 'ویڈیو بیانات', en: 'Video Bayanat' }, { id: 'hikayat', ur: 'حکایات', en: 'Hikayaat' }, { id: 'malfoozat', ur: 'ملفوظات', en: 'Malfoozat' }], menu_forms: { guidance: '12867', meeting: '12867' }, form_links: { guidance: '', meeting: '', bayat: '', contact: '', amaliyat: '', taweezat: '' }, announcements: [], forms: [], silsila: [], amaliyat: [], bayat: [], taweezat: [], gallery: [], quran_tr: 'ur.jalandhry', hijri_anchors: [] };
+const DEFAULTS = { rh_notes: [], daily_message: { ur: '', en: '' }, khanqah: { ur: '', en: '' }, bank: { ur: '', en: '' }, murshid: { bio: { ur: '', en: '' } }, wazaif: [], library: [], media: [], names_allah: [], names_nabi: [], duas: [], dua_categories: [], ibadat: [], ibadat_groups: [], hamd: [], hamd_groups: [], naat: [], naat_groups: [], seerat: [], seerat_groups: [], faq: [], social_links: [], zakat_rates: { silver_tola: '', gold_tola: '', updated: '' }, library_categories: [{ id: 'quran', ur: 'قرآن', en: 'Quran' }, { id: 'hadith', ur: 'حدیث', en: 'Hadith' }, { id: 'fiqh', ur: 'فقہ', en: 'Fiqh' }, { id: 'tasawwuf', ur: 'تصوف', en: 'Tasawwuf' }], media_categories: [{ id: 'audio', ur: 'آڈیو بیانات', en: 'Audio Bayanat' }, { id: 'video', ur: 'ویڈیو بیانات', en: 'Video Bayanat' }, { id: 'hikayat', ur: 'حکایات', en: 'Hikayaat' }, { id: 'malfoozat', ur: 'ملفوظات', en: 'Malfoozat' }], menu_forms: { guidance: '12867', meeting: '12867' }, form_links: { guidance: '', meeting: '', bayat: '', contact: '', amaliyat: '', taweezat: '' }, announcements: [], forms: [], silsila: [], amaliyat: [], bayat: [], taweezat: [], gallery: [], quran_tr: 'ur.jalandhry', hijri_anchors: [] };
 const NAMES = Object.keys(SECTIONS);
 const clean = (name, v) => { if (!SECTIONS[name]) throw new VErr('Unknown section'); return SECTIONS[name](v); };
 const cleanAll = (draft) => { const o = {}; for (const n of NAMES) o[n] = clean(n, draft[n] === undefined ? DEFAULTS[n] : draft[n]); return o; };
