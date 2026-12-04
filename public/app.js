@@ -146,7 +146,7 @@ function loginView(msg) {
   const step2 = (r) => { const c = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 7, placeholder: '123456' });
     const go = async () => { err.textContent = ''; try { const x = await api('POST', '/api/login/totp', { pending, code: c.value }); csrf = x.csrf; me = x.user; route(); } catch (e) { err.textContent = e.message; if (/start again|expired/i.test(e.message)) step1(); } };
     c.addEventListener('keydown', (e) => e.key === 'Enter' && go());
-    box.replaceChildren(r.setup ? h('div', null, h('h3', null, 'Set up 2-step verification'), h('p', { class: 'mu' }, 'Open Google Authenticator / Microsoft Authenticator / Authy → add account → "Enter a setup key". Account: Markaz Admin. Type: time-based. Key:'), h('div', { class: 'secret' }, r.secret), h('p', { class: 'mu' }, 'Keep this key private. It is shown only until your first successful sign-in.')) : null,
+    box.replaceChildren(r.setup ? h('div', null, h('h3', null, 'Set up 2-step verification'), h('p', { class: 'mu' }, 'Open Google Authenticator / Microsoft Authenticator / Authy → add account → "Enter a setup key". Account: Markaz Admin. Type: time-based. Key:'), h('div', { class: 'secret' }, r.secret), h('p', { class: 'mu' }, 'Keep this key private. It is shown only until your first successful sign-in.')) : '',
       h('label', null, '6-digit code from your authenticator app'), c, h('div', { class: 'row' }, h('button', { onclick: go }, 'Sign in')), err); c.focus(); };
   $app.replaceChildren(h('div', { class: 'login' }, h('h1', null, 'Markaz Admin'), box)); step1();
 }
