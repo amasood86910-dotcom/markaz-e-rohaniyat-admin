@@ -33,3 +33,4 @@ table{width:100%;border-collapse:collapse;font-size:.88rem}th,td{text-align:left
 a{color:var(--g2)}
 
 .rowg{gap:8px;align-items:center;flex-wrap:wrap}.catrow{margin:6px 0}.blk{display:block;margin:6px 0}
+.dropz{border:2px dashed #087A55;text-align:center;color:#064E3B;padding:18px;margin:8px 0}.dropz.on{background:#e6f4ee}audio{width:100%;max-width:420px;margin-top:6px}video{margin-top:6px;border-radius:8px}
