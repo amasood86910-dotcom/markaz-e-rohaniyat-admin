@@ -16,6 +16,13 @@ const fmt = (t) => t ? new Date(t).toLocaleString() : '';
 const formOpts = () => [['', 'None (show the list of forms instead)'], ...((draft && draft.forms) || []).map((f) => [f.id, `${f.t} · #${f.id}`])];
 const BI = (label, rows = 4) => ({ t: 'bi', label, rows });
 const T = (k, label, o = {}) => ({ k, t: 'text', label, ...o });
+const NF = [{ k: 'ar', t: 'text', label: 'Arabic name', dir: 'rtl', cls: 'ar' }, T('tr', 'Transliteration (e.g. Ar-Rahman)', { dir: 'ltr' }), { k: 'ur', t: 'area', label: 'Urdu meaning', dir: 'rtl' }, { k: 'en', t: 'area', label: 'English meaning' }, T('audio', 'Audio / video: upload a file or paste an https:// link (optional)', { dir: 'ltr', up: true })];
+const DQC_ADMIN = [['mag', 'مغفرت و توبہ · mag'], ['dun', 'دنیا و آخرت کی بھلائی · dun'], ['hid', 'ہدایت، ایمان و ثابت قدمی · hid'], ['fam', 'والدین، اہل و اولاد · fam'], ['hif', 'حفاظت و پناہ · hif'], ['ilm', 'علم، شکر و مدد · ilm']];
+const IBG_ADMIN = [['namaz', 'نماز کا طریقہ · namaz'], ['iman', 'ایمان و کلمہ · iman'], ['roza', 'روزہ · roza'], ['zakat', 'زکوٰۃ · zakat'], ['hajj', 'حج · hajj'], ['umra', 'عمرہ · umra'], ['janaza', 'نمازِ جنازہ · janaza']];
+const sxSchema = (name, label, en, builtIn, gk, needSrc) => ({ label, en, t: 'list', title: (i) => '[' + (i.group || '?') + '] ' + (i.title_ur || i.title_en || '(untitled)'), blank: () => ({ group: builtIn[builtIn.length - 1][0], title_ur: '', title_en: '', poet: '', ref: '', ar: '', ur: '', en: '', src: '', audio: '' }),
+  f: [{ k: 'group', t: 'select', label: 'Section', opts: () => [...builtIn, ...(((draft && draft[gk]) || []).map((c) => [c.id, (c.ur || c.en) + ' · ' + c.id]))] }, T('title_ur', 'Title (Urdu)', { dir: 'rtl' }), T('title_en', 'Title (English)'), T('poet', 'Poet / author' + (needSrc ? ' (optional)' : '')), T('ref', 'Quran reference (e.g. 1:1-7), optional', { dir: 'ltr' }), { k: 'ar', t: 'area', label: 'Arabic text (optional)', cls: 'ar', dir: 'rtl' }, { k: 'ur', t: 'area', label: needSrc ? 'Urdu text (verified, with source below)' : 'Urdu text / kalam', dir: 'rtl' }, { k: 'en', t: 'area', label: 'English text' }, T(needSrc ? 'src' : 'src', needSrc ? 'Source: book + page, e.g. الرحیق المختوم، صفحہ 120 (REQUIRED when text is given)' : 'Source / book (optional if the poet is given)'), T('audio', 'Audio / video: upload a file or paste an https:// link (optional)', { dir: 'ltr', up: true })] });
+const grpSchema = (label, en) => ({ label, en, t: 'list', title: (i) => (i.ur || i.en || '(empty)') + ' · ' + (i.id || ''), blank: () => ({ id: '', ur: '', en: '' }), f: [T('id', 'Short id (a-z, 0-9, - _)', { dir: 'ltr' }), T('ur', 'Name (Urdu)', { dir: 'rtl' }), T('en', 'Name (English)')] });
+
 const SCHEMA = {
   daily_message: { ...BI('', 4), label: 'روزانہ پیغام', en: 'Daily message (home page)' },
   khanqah: { ...BI('', 10), label: 'خانقاہ کا تعارف', en: 'About the Khanqah' },
@@ -24,6 +31,23 @@ const SCHEMA = {
     f: [T('title_ur', 'Title (Urdu)'), T('title_en', 'Title (English)'), { k: 'arabic', t: 'area', label: 'Arabic text', cls: 'ar', dir: 'rtl' }, { k: 'ur', t: 'area', label: 'Urdu meaning / instructions', dir: 'rtl' }, { k: 'en', t: 'area', label: 'English meaning / instructions' }, T('ref', 'Source / ijazat (required if verified)'), { k: 'verified', t: 'bool', label: 'Verified by the Khanqah (shows without the "unverified" notice)' }] },
   library: { label: 'اسلامی لائبریری', en: 'Library: books by category (bulk upload)', t: 'custom' },
   media: { label: 'آڈیو و ویڈیو بیانات', en: 'Audio / video bayanat, hikayaat, malfoozat by category (bulk upload)', t: 'custom' },
+  names_allah: { label: 'اسماءُ الحسنیٰ', en: 'Names of Allah (Arabic, Urdu, English, audio) – bulk paste available', t: 'list', title: (i) => (i.ar || '(empty)') + (i.tr ? ' · ' + i.tr : ''), blank: () => ({ ar: '', tr: '', ur: '', en: '', audio: '' }), f: NF },
+  names_nabi: { label: 'اسمائے نبی ﷺ', en: 'Names of the Prophet ﷺ (Arabic, Urdu, English, audio) – bulk paste available', t: 'list', title: (i) => (i.ar || '(empty)') + (i.tr ? ' · ' + i.tr : ''), blank: () => ({ ar: '', tr: '', ur: '', en: '', audio: '' }), f: NF },
+  dua_categories: { label: 'دعاؤں کے زمرے', en: 'Dua categories (extra to the built-in ones)', t: 'list', title: (i) => (i.ur || i.en || '(empty)') + ' · ' + (i.id || ''), blank: () => ({ id: '', ur: '', en: '' }), f: [T('id', 'Short id (a-z, 0-9, - _)', { dir: 'ltr' }), T('ur', 'Name (Urdu)', { dir: 'rtl' }), T('en', 'Name (English)')] },
+  duas: { label: 'دعائیں', en: 'Duas: extra duas (the Quranic duas are already built into the app)', t: 'list', title: (i) => (i.title_ur || i.title_en || '(untitled)') + (i.ref ? ' · ' + i.ref : ''), blank: () => ({ title_ur: '', title_en: '', cat: '', ref: '', ar: '', ur: '', en: '', src: '', audio: '' }),
+    f: [T('title_ur', 'Title (Urdu)', { dir: 'rtl' }), T('title_en', 'Title (English)'), { k: 'cat', t: 'select', label: 'Category', opts: () => [['', '(none)'], ...[...DQC_ADMIN, ...(((draft && draft.dua_categories) || []).map((c) => [c.id, (c.ur || c.en) + ' · ' + c.id]))]] }, T('ref', 'Quran reference (e.g. 2:201 or 3:191-194); leave empty for a non-Quranic dua', { dir: 'ltr' }), { k: 'ar', t: 'area', label: 'Arabic text (not needed when a Quran reference is given)', cls: 'ar', dir: 'rtl' }, { k: 'ur', t: 'area', label: 'Urdu translation', dir: 'rtl' }, { k: 'en', t: 'area', label: 'English translation' }, T('src', 'Source (required for hadith duas, e.g. Sahih Bukhari 6306)'), T('audio', 'Audio / video: upload a file or paste an https:// link (optional)', { dir: 'ltr', up: true })] },
+  ibadat_groups: { label: 'عبادات کے اضافی زمرے', en: 'Ibadaat: extra sections (built in: Namaz, Iman, Roza, Zakat, Hajj, Umra, Janaza)', t: 'list', title: (i) => (i.ur || i.en || '(empty)') + ' · ' + (i.id || ''), blank: () => ({ id: '', ur: '', en: '' }), f: [T('id', 'Short id (a-z, 0-9, - _)', { dir: 'ltr' }), T('ur', 'Name (Urdu)', { dir: 'rtl' }), T('en', 'Name (English)')] },
+  ibadat: { label: 'عبادات و ارکانِ دین', en: 'Ibadaat: topics in each section, in order (when a section has topics here they replace the built-in titles)', t: 'list', title: (i) => '[' + (i.group || '?') + '] ' + (i.title_ur || i.title_en || '(untitled)'), blank: () => ({ group: 'namaz', title_ur: '', title_en: '', ref: '', ar: '', ur: '', en: '', src: '' }),
+    f: [{ k: 'group', t: 'select', label: 'Section', opts: () => [...IBG_ADMIN, ...(((draft && draft.ibadat_groups) || []).map((c) => [c.id, (c.ur || c.en) + ' · ' + c.id]))] }, T('title_ur', 'Title (Urdu)', { dir: 'rtl' }), T('title_en', 'Title (English)'), T('ref', 'Quran reference (e.g. 1:1-7), optional', { dir: 'ltr' }), { k: 'ar', t: 'area', label: 'Arabic text (optional)', cls: 'ar', dir: 'rtl' }, { k: 'ur', t: 'area', label: 'Urdu explanation (verified by your scholar)', dir: 'rtl' }, { k: 'en', t: 'area', label: 'English explanation' }, T('src', 'Source (book / page)')] },
+  hamd: sxSchema('hamd', 'حمدیہ کلام', 'Hamd: poems/kalam of praise of Allah (Quranic hamd is already built in)', [['quran', 'قرآنِ مجید میں حمد · quran'], ['hamd', 'حمدیہ کلام · hamd']], 'hamd_groups', false),
+  hamd_groups: grpSchema('حمد کے اضافی زمرے', 'Hamd: extra sections'),
+  naat: sxSchema('naat', 'نعتیہ کلام', 'Naat: poems/kalam in praise of the Prophet ﷺ (Quranic verses are already built in)', [['quran', 'قرآنِ مجید میں مدحِ رسول · quran'], ['naat', 'نعتیہ کلام · naat']], 'naat_groups', false),
+  naat_groups: grpSchema('نعت کے اضافی زمرے', 'Naat: extra sections'),
+  seerat: sxSchema('seerat', 'سیرتِ نبوی ﷺ', 'Seerah: detailed text. A SOURCE (book + page) is required for every text. Built in: short agreed facts + Quranic references', [['hayat', 'حیاتِ طیبہ · hayat'], ['ghazwat', 'غزوات · ghazwat'], ['tafseel', 'تفصیلی سیرت · tafseel']], 'seerat_groups', true),
+  seerat_groups: grpSchema('سیرت کے اضافی زمرے', 'Seerah: extra sections'),
+  faq: { label: 'عمومی سوالات', en: 'FAQ shown in the app side panel', t: 'list', title: (i) => i.q_ur || i.q_en || '(empty)', blank: () => ({ q_ur: '', q_en: '', a_ur: '', a_en: '' }), f: [T('q_ur', 'Question (Urdu)', { dir: 'rtl' }), T('q_en', 'Question (English)'), { k: 'a_ur', t: 'area', label: 'Answer (Urdu)', dir: 'rtl' }, { k: 'a_en', t: 'area', label: 'Answer (English)' }] },
+  social_links: { label: 'ہمیں فالو کریں', en: 'Follow-us links (Facebook, YouTube, WhatsApp channel, website...)', t: 'list', title: (i) => (i.title || '(empty)') + ' · ' + (i.url || ''), blank: () => ({ title: '', url: 'https://' }), f: [T('title', 'Title (e.g. YouTube)'), T('url', 'Link (https://)', { dir: 'ltr' })] },
+  zakat_rates: { label: 'زکوٰۃ کے ریٹ', en: 'Zakat calculator: current silver and gold price per tola (users can still type their own)', t: 'obj', f: [T('silver_tola', 'Silver price per tola (number only, e.g. 2500)', { dir: 'ltr' }), T('gold_tola', 'Gold price per tola (number only)', { dir: 'ltr' }), T('updated', 'Rates last updated (e.g. 4 Dec 2026)')] },
   menu_forms: { label: 'مینو کے فارمز', en: 'Home menu shortcuts: which form opens directly', t: 'obj', f: [
     { k: 'guidance', t: 'select', label: 'روحانی رہنمائی (Spiritual guidance) opens this form', opts: formOpts },
     { k: 'meeting', t: 'select', label: 'ملاقات و ٹوکن (Meetings & token) opens this form', opts: formOpts }] },
@@ -43,14 +67,30 @@ const SCHEMA = {
     f: [{ k: 'g', t: 'date', label: 'Gregorian date of the 1st of the Hijri month' }, { k: 'y', t: 'num', label: 'Hijri year', min: 1400, max: 1600 }, { k: 'm', t: 'num', label: 'Hijri month (1=Muharram … 12=Dhul Hijjah)', min: 1, max: 12 }] },
 };
 function info(label, en) { return { label, en: en + ' (verified text only)', t: 'list', title: (i) => (i.h && (i.h.ur || i.h.en)) || '(untitled)', blank: () => ({ h: { ur: '', en: '' }, x: { ur: '', en: '' } }), f: [{ k: 'h', ...BI('Heading', 2) }, { k: 'x', ...BI('Text', 8) }] }; }
-const ORDER = ['daily_message', 'khanqah', 'murshid', 'wazaif', 'silsila', 'library', 'media', 'announcements', 'forms', 'menu_forms', 'amaliyat', 'bayat', 'taweezat', 'gallery', 'bank', 'quran_tr', 'hijri_anchors'];
+const ORDER = ['daily_message', 'khanqah', 'murshid', 'wazaif', 'silsila', 'library', 'media', 'names_allah', 'names_nabi', 'duas', 'dua_categories', 'ibadat', 'ibadat_groups', 'hamd', 'hamd_groups', 'naat', 'naat_groups', 'seerat', 'seerat_groups', 'faq', 'social_links', 'zakat_rates', 'announcements', 'forms', 'menu_forms', 'amaliyat', 'bayat', 'taweezat', 'gallery', 'bank', 'quran_tr', 'hijri_anchors'];
 
 // ---------- generic editor ----------
+
+// ---------- audio / video upload helpers ----------
+const absUrl = (u) => (u && u.startsWith('/f/') ? location.origin + u : u);
+const isVideo = (u) => /\.(mp4|webm)$/i.test(u || '');
+function uploadOne(file, onProgress) { return new Promise((ok, bad) => { const x = new XMLHttpRequest(); x.open('POST', '/api/files?name=' + encodeURIComponent(file.name)); x.setRequestHeader('X-CSRF-Token', csrf); x.setRequestHeader('Content-Type', 'application/octet-stream');
+  x.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+  x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch {} if (x.status >= 200 && x.status < 300) ok(j); else bad(new Error(j.error || (x.status === 413 || x.status === 502 ? 'Too large for this server (' + x.status + ')' : 'Error ' + x.status))); };
+  x.onerror = () => bad(new Error('Network error while uploading')); x.send(file); }); }
+function filePicker() { return new Promise(async (ok) => { const r = await api('GET', '/api/files'); const box = h('div', { class: 'card' }, h('h3', null, 'Choose an uploaded file'), r.files.length ? r.files.map((f) => h('div', { class: 'row rowg' }, h('button', { class: 'sec2 sm', type: 'button', onclick: () => { box.remove(); ok(f.url); } }, 'Use'), h('span', null, `${f.orig || f.id} · ${(f.size / 1048576).toFixed(1)} MB · ${f.ext}`))) : h('p', { class: 'mu' }, 'No files uploaded yet. Use the "Audio / Video" tab.'), h('button', { class: 'sec2', type: 'button', onclick: () => { box.remove(); ok(null); } }, 'Cancel')); document.querySelector('main, #app').prepend(box); box.scrollIntoView(); }); }
+// a link input with "upload" and "choose uploaded" buttons next to it
+function linkWithUpload(get, set, o = {}) {
+  const inp = h('input', { type: 'text', value: get() || '', dir: 'ltr', maxlength: 2000, onchange: (e) => set(e.target.value) }); const st = h('span', { class: 'mu' });
+  const fi = h('input', { type: 'file', accept: 'audio/*,video/mp4,video/webm,.mp3,.m4a,.aac,.ogg,.wav,.flac,.mp4,.webm', hidden: true, onchange: async () => { const f = fi.files[0]; if (!f) return; st.textContent = 'Uploading 0%'; try { const r = await uploadOne(f, (p) => (st.textContent = 'Uploading ' + Math.round(p * 100) + '%')); inp.value = r.url; set(r.url); st.textContent = 'Uploaded ✔'; } catch (e) { st.textContent = ''; toast(e.message, true); } fi.value = ''; } });
+  return h('div', { class: 'row rowg' }, inp, fi, h('button', { class: 'sec2 sm', type: 'button', onclick: () => fi.click() }, '⬆ Upload'), h('button', { class: 'sec2 sm', type: 'button', onclick: async () => { const u = await filePicker(); if (u) { inp.value = u; set(u); } } }, 'Choose uploaded'), st);
+}
 function field(sc, obj, key, onChange) {
   const set = (v) => { obj[key] = v; onChange(); };
   const lab = (c) => h('div', null, sc.label ? h('label', null, sc.label) : null, c);
   switch (sc.t) {
-    case 'text': return lab(h('input', { type: 'text', value: obj[key] ?? '', dir: sc.dir || 'auto', maxlength: 2000, onchange: (e) => set(e.target.value) }));
+    case 'text': if (sc.up) return h('div', null, sc.label ? h('label', null, sc.label) : null, linkWithUpload(() => obj[key], set));
+      return lab(h('input', { type: 'text', value: obj[key] ?? '', dir: sc.dir || 'auto', maxlength: 2000, onchange: (e) => set(e.target.value) }));
     case 'date': return lab(h('input', { type: 'date', value: obj[key] ?? '', onchange: (e) => set(e.target.value) }));
     case 'num': return lab(h('input', { type: 'number', value: obj[key] ?? '', min: sc.min, max: sc.max, onchange: (e) => set(Number(e.target.value)) }));
     case 'area': return lab(h('textarea', { class: sc.cls || '', dir: sc.dir || 'auto', onchange: (e) => set(e.target.value) }, obj[key] ?? ''));
@@ -92,7 +132,7 @@ function mediaPicker() { return new Promise(async (ok) => { const { media } = aw
 
 // ---------- views ----------
 function shell(active, ...content) {
-  const tabs = [['#/', 'Dashboard'], ['#/images', 'Images'], ['#/versions', 'Versions'], ...(me.role === 'owner' ? [['#/users', 'Users'], ['#/audit', 'Audit log']] : []), ['#/account', 'Account']];
+  const tabs = [['#/', 'Dashboard'], ['#/images', 'Images'], ['#/files', 'Audio / Video'], ['#/versions', 'Versions'], ...(me.role === 'owner' ? [['#/users', 'Users'], ['#/audit', 'Audit log']] : []), ['#/account', 'Account']];
   $app.replaceChildren(h('header', { class: 'top' }, h('b', null, 'المصطفیٰ مرکزِ روحانیت · Admin'), h('span', { class: 'sp' }), h('span', null, `${me.username} (${me.role})`), h('button', { class: 'sec2 sm', onclick: logout }, 'Sign out')),
     h('nav', { class: 'side' }, tabs.map(([href, t]) => h('a', { href, class: active === href ? 'on' : '' }, t))), h('main', null, ...content));
 }
@@ -132,6 +172,7 @@ async function showBackup() { const el = document.getElementById('bk'); if (!el)
 async function editSection(name) {
   const sc = SCHEMA[name]; if (!sc) return (location.hash = '#/'); await loadDraft();
   if (name === 'library' || name === 'media') return catEditor(name);
+  if (name === 'names_allah' || name === 'names_nabi') return namesEditor(name);
   const holder = { v: JSON.parse(JSON.stringify(draft[name])) }; let dirty = false; const st = h('span', { class: 'mu' }, 'Saved');
   const mark = () => { dirty = true; st.textContent = 'Unsaved changes'; st.className = 'dirty'; };
   const body = sc.t === 'gallery' ? galleryEd(holder, 'v', mark) : field({ ...sc, label: '' }, holder, 'v', mark);
@@ -140,6 +181,23 @@ async function editSection(name) {
   shell('#/', h('p', null, h('a', { href: '#/' }, '← Dashboard')), h('div', { class: 'card' }, h('h2', null, sc.label), h('p', { class: 'mu' }, sc.en), body), h('div', { class: 'bar' }, save, st));
 }
 
+// ---------- names of Allah / Prophet: normal editor + bulk paste ----------
+function namesEditor(name) {
+  const sc = SCHEMA[name]; const holder = { v: JSON.parse(JSON.stringify(draft[name] || [])) }; let dirty = false; const st = h('span', { class: 'mu' }, 'Saved');
+  const mark = () => { dirty = true; st.textContent = 'Unsaved changes'; st.className = 'dirty'; };
+  const ta = h('textarea', { class: 'code', spellcheck: 'false', placeholder: 'One name per line. Columns (CSV, tab or |):\nArabic | Transliteration | Urdu meaning | English meaning | Audio link (optional)' });
+  const mode = h('select', null, h('option', { value: 'add' }, 'Add to the existing names'), h('option', { value: 'replace' }, 'Replace all existing names'));
+  const prev = h('p', { class: 'mu' });
+  const imp = h('button', { onclick: async () => { const rows = parseTable(ta.value); const out = [], bad = [];
+      rows.forEach((r, i) => { if (i === 0 && /^(arabic|عربی|ar)$/i.test(r[0])) return; if (!r[0]) return bad.push(i + 1); if (r[4] && !isHttps(r[4])) return bad.push(i + 1); out.push({ ar: r[0], tr: r[1] || '', ur: r[2] || '', en: r[3] || '', audio: r[4] || '' }); });
+      if (!out.length) return toast('Nothing to import', true); if (bad.length && !confirm(`Rows ${bad.slice(0, 10).join(', ')} are invalid and will be skipped. Continue?`)) return;
+      try { const v = mode.value === 'replace' ? out : [...holder.v, ...out]; const r = await api('PUT', '/api/draft/' + name, { value: v }); status = r.status; draft[name] = r.value; toast(`${out.length} names imported to draft`); editSection(name); } catch (e) { toast(e.message, true); } } }, 'Import into draft');
+  const list = field({ ...sc, label: '' }, holder, 'v', mark);
+  const save = h('button', { onclick: async () => { try { const r = await api('PUT', '/api/draft/' + name, { value: holder.v }); holder.v = r.value; draft[name] = r.value; status = r.status; dirty = false; st.textContent = 'Saved to draft ✔ (publish from Dashboard to send to the app)'; st.className = 'mu'; toast('Saved'); window.onbeforeunload = null; } catch (e) { toast(e.message, true); } } }, 'Save draft');
+  window.onbeforeunload = () => (dirty ? 'Unsaved changes' : undefined);
+  shell('#/', h('p', null, h('a', { href: '#/' }, '← Dashboard')), h('div', { class: 'card' }, h('h2', null, sc.label), h('p', { class: 'mu' }, sc.en), h('p', { class: 'mu' }, `${holder.v.length} names in draft. Only add names from a verified source; have a scholar review the translation before publishing.`)),
+    h('div', { class: 'card' }, h('h3', null, 'Bulk add'), ta, h('div', { class: 'rowg' }, mode, imp), prev), h('div', { class: 'card' }, h('h3', null, 'Edit one by one'), list), h('div', { class: 'bar' }, save, st));
+}
 // ---------- library / media: categories + bulk upload ----------
 const arabicRe = /[\u0600-\u06FF]/;
 const slug = (x) => ((x || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'c') + '-' + Math.random().toString(36).slice(2, 6);
@@ -210,7 +268,7 @@ function catEditor(kind) {
       const inp = (k, o = {}) => h('input', { type: 'text', value: it[k] || '', maxlength: 2000, dir: o.dir || 'auto', onchange: (e) => { it[k] = e.target.value; if (k === 'title') t.textContent = it.title || '(untitled)'; mark(); } });
       d.append(h('summary', null, h('span', null, i + 1 + '.'), t, h('span', { class: 'mu' }, cname(catOf(it.category)) || ''), h('span', { class: 'tools' }, h('button', { class: 'danger sm', type: 'button', onclick: (e) => { e.preventDefault(); if (confirm('Delete this item?')) { items.splice(i, 1); mark(); drawAll(); } } }, '✕'))),
         h('div', { class: 'body' }, lab('Title', inp('title')), lab('Category', catSel(catOf(it.category) ? catOf(it.category).id : it.category || '', (v) => { it.category = v; mark(); drawCats(); }, [['', '— none —']])), lib ? lab('Author (optional)', inp('author')) : null,
-          lab('Link (https://)' + (lib ? '' : ' — audio / video / page'), inp('url', { dir: 'ltr' })), lib ? null : lab('Text (for hikayaat / malfoozat; optional if there is a link)', h('textarea', { dir: 'auto', rows: 6, onchange: (e) => { it.text = e.target.value; mark(); } }, it.text || '')))); return d; });
+          lab('Link (https://)' + (lib ? '' : ' — audio / video / page'), lib ? inp('url', { dir: 'ltr' }) : linkWithUpload(() => it.url, (v) => { it.url = v; mark(); })), lib ? null : lab('Text (for hikayaat / malfoozat; optional if there is a link)', h('textarea', { dir: 'auto', rows: 6, onchange: (e) => { it.text = e.target.value; mark(); } }, it.text || '')))); return d; });
     listBox.replaceChildren(...[h('div', { class: 'row rowg' }, f, s, h('span', { class: 'mu' }, `${shown.length} shown`),
       shown.length && flt !== '__all' ? h('button', { class: 'danger sm', type: 'button', onclick: () => { if (!confirm(`Delete all ${shown.length} items shown here? This cannot be undone before you save.`)) return; const del = new Set(shown.map(([, i]) => i)); const keep = items.filter((_, i) => !del.has(i)); items.length = 0; items.push(...keep); mark(); drawAll(); } }, 'Delete all shown') : null),
       ...rows, shown.length > limit ? h('button', { class: 'sec2', type: 'button', onclick: () => { limit += 100; drawList(); } }, `Show more (${shown.length - limit} left)`) : null, h('button', { class: 'sec2', type: 'button', onclick: () => { items.unshift({ title: '', category: flt !== '__all' ? flt : '', ...(lib ? { author: '', url: 'https://' } : { url: '', text: '' }) }); mark(); flt = '__all'; q = ''; drawAll(); const d0 = listBox.querySelector('details'); if (d0) d0.open = true; } }, '+ Add one item')].filter(Boolean)); };
@@ -230,6 +288,33 @@ async function images() {
     try { await api('POST', '/api/media', { name: f.name, data }); toast('Uploaded'); images(); } catch (e) { toast(e.message, true); } } }, 'Upload');
   shell('#/images', h('div', { class: 'card' }, h('h2', null, 'Images'), h('p', { class: 'mu' }, 'JPG, PNG or WebP, up to 3 MB. Files are checked by content, not by name. After uploading, add them in Gallery.'), h('div', { class: 'row' }, file, up)),
     h('div', { class: 'thumbs' }, media.map((m) => h('figure', null, h('img', { src: m.url, alt: '' }), h('figcaption', null, `${m.orig || ''} · ${(m.size / 1024).toFixed(0)} KB`), me.role !== 'editor' ? h('button', { class: 'danger sm', onclick: async () => { if (confirm('Delete this image?')) try { await api('DELETE', '/api/media/' + m.name); images(); } catch (e) { toast(e.message, true); } } }, 'Delete') : null))));
+}
+async function filesPage() {
+  if (!draft) await loadDraft(); const r = await api('GET', '/api/files'); const can = me.role !== 'editor';
+  if (!r.enabled) return shell('#/files', h('div', { class: 'card' }, h('h2', null, 'Audio / Video'), h('p', null, 'File storage is not available on this server.')));
+  const secs = [['', 'Only upload (I will add them later)'], ['hamd', 'Add to Hamd'], ['naat', 'Add to Naat'], ['media', 'Add to Audio/Video Bayanat'], ['seerat', 'Add to Seerat']];
+  const target = h('select', null, secs.map(([v, t]) => h('option', { value: v }, t))); const sub = h('select'), poet = h('input', { type: 'text', placeholder: 'Poet / speaker name for all (optional)' });
+  const fillSub = () => { const v = target.value; const o = v === 'media' ? (draft.media_categories || []).map((c) => [c.id, c.ur || c.en]) : v === 'hamd' ? [['hamd', 'حمدیہ کلام'], ...(draft.hamd_groups || []).map((c) => [c.id, c.ur || c.en])] : v === 'naat' ? [['naat', 'نعتیہ کلام'], ...(draft.naat_groups || []).map((c) => [c.id, c.ur || c.en])] : v === 'seerat' ? [['hayat', 'حیاتِ طیبہ'], ['ghazwat', 'غزوات'], ['tafseel', 'تفصیلی سیرت'], ...(draft.seerat_groups || []).map((c) => [c.id, c.ur || c.en])] : []; sub.replaceChildren(...o.map(([v2, t]) => h('option', { value: v2 }, t))); sub.style.display = o.length ? '' : 'none'; poet.style.display = v === 'hamd' || v === 'naat' ? '' : 'none'; };
+  target.onchange = fillSub; fillSub();
+  const fi = h('input', { type: 'file', multiple: true, accept: 'audio/*,video/mp4,video/webm,.mp3,.m4a,.aac,.ogg,.wav,.flac,.mp4,.webm' }); const log = h('div');
+  const title = (n) => n.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim().slice(0, 190) || 'Untitled';
+  const go = h('button', { onclick: async () => { const fl = [...fi.files]; if (!fl.length) return toast('Choose one or more files first', true); go.disabled = true; const done = []; log.replaceChildren();
+    for (const f of fl) { const row = h('div', { class: 'row' }, h('span', null, f.name), h('span', { class: 'mu' }, 'waiting…')); log.append(row); const st = row.lastChild;
+      if (f.size > r.maxMb * 1048576) { st.textContent = `✗ larger than ${r.maxMb} MB. Use a YouTube / Drive link instead.`; st.className = 'tag bad'; continue; }
+      try { const u = await uploadOne(f, (p) => (st.textContent = Math.round(p * 100) + '%')); st.textContent = '✔ uploaded'; done.push({ f, u }); } catch (e) { st.textContent = '✗ ' + e.message; st.className = 'tag bad'; } }
+    const sec = target.value;
+    if (sec && done.length) { try { const cur = JSON.parse(JSON.stringify(draft[sec] || [])); for (const { f, u } of done) { const t = title(f.name); const g = sub.value;
+        cur.push(sec === 'media' ? { title: t, category: g, url: u.url, text: '' } : { group: g, title_ur: /[\u0600-\u06FF]/.test(t) ? t : '', title_en: /[\u0600-\u06FF]/.test(t) ? '' : t, poet: poet.value.trim(), ref: '', ar: '', ur: '', en: '', src: '', audio: u.url }); }
+        const res = await api('PUT', '/api/draft/' + sec, { value: cur }); draft[sec] = res.value; status = res.status; log.append(h('p', { class: 'tag' }, `${done.length} items added to the draft of "${sec}". Edit titles in that section, then Publish from the Dashboard.`)); } catch (e) { log.append(h('p', { class: 'tag bad' }, 'Files uploaded, but could not add items: ' + e.message)); } }
+    go.disabled = false; fi.value = ''; if (done.length) setTimeout(filesPage, 2500); } }, 'Upload');
+  const drop = h('div', { class: 'card dropz' }, 'Or drag and drop files here'); ['dragover', 'dragenter'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('on'); })); drop.addEventListener('dragleave', () => drop.classList.remove('on')); drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('on'); const dt = new DataTransfer(); [...e.dataTransfer.files].forEach((x) => dt.items.add(x)); fi.files = dt.files; toast(dt.files.length + ' file(s) selected. Press Upload.'); });
+  shell('#/files', h('div', { class: 'card' }, h('h2', null, 'Audio / Video files'), h('p', { class: 'mu' }, `MP3, M4A, AAC, OGG, WAV, FLAC, MP4, WebM. Up to ${r.maxMb} MB each. Used ${r.totalMb} of ${r.capMb} MB. Stored in: ${r.kind === 'mysql' ? 'MySQL (safe across publishes)' : 'server disk only (WILL BE LOST on publish; set up MySQL)'}.`),
+      h('p', { class: 'mu' }, 'For long videos use a YouTube link in the item instead (uploads are best for audio and short clips).'),
+      h('label', null, 'Choose one file or many'), fi, drop, h('label', null, 'After upload'), target, sub, poet, h('p'), go, log),
+    h('div', { class: 'card' }, h('h3', null, `Uploaded files (${r.files.length})`), r.files.length ? r.files.map((f) => h('div', { class: 'item' }, h('div', { class: 'row rowg' }, h('b', null, f.orig || f.id), h('span', { class: 'mu' }, `${(f.size / 1048576).toFixed(1)} MB · ${f.ext} · ${fmt(f.at)}`),
+      h('button', { class: 'sec2 sm', onclick: async () => { try { await navigator.clipboard.writeText(location.origin + f.url); toast('Link copied'); } catch { prompt('Copy this link', location.origin + f.url); } } }, 'Copy link'),
+      can ? h('button', { class: 'danger sm', onclick: async () => { if (!confirm('Delete this file?')) return; try { await api('DELETE', '/api/files/' + f.id); toast('Deleted'); filesPage(); } catch (e) { toast(e.message, true); } } }, '✕') : null),
+      isVideo(f.url) ? h('video', { src: f.url, controls: true, preload: 'none', width: 260 }) : h('audio', { src: f.url, controls: true, preload: 'none' }))) : h('p', { class: 'mu' }, 'Nothing uploaded yet.')));
 }
 async function versions() {
   const { versions: vs } = await api('GET', '/api/versions'); const can = me.role !== 'editor';
@@ -260,7 +345,7 @@ async function route() {
     if (!me) { try { const r = await api('GET', '/api/me'); me = r.user; csrf = r.csrf; } catch { return loginView(); } }
     const hsh = location.hash || '#/';
     if (hsh.startsWith('#/edit/')) return await editSection(hsh.slice(7));
-    return await ({ '#/images': images, '#/versions': versions, '#/users': users, '#/audit': audit, '#/account': account }[hsh] || dashboard)();
+    return await ({ '#/images': images, '#/files': filesPage, '#/versions': versions, '#/users': users, '#/audit': audit, '#/account': account }[hsh] || dashboard)();
   } catch (e) { if (e.message !== 'signed out') toast(e.message, true); }
 }
 addEventListener('hashchange', route); route();
