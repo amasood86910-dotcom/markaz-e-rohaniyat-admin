@@ -1,0 +1,46 @@
+'use strict';
+// Audio / video file storage. Files are kept OUTSIDE the SQLite snapshot (they would make it huge):
+// in MySQL, cut into 1 MB pieces, so they survive every GoDaddy publish. Without MySQL they go to DATA_DIR/files
+// (fine for testing, but the host wipes that folder on publish).
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const CH = 1024 * 1024;
+const KINDS = { mp3: 'audio/mpeg', aac: 'audio/aac', m4a: 'audio/mp4', ogg: 'audio/ogg', wav: 'audio/wav', flac: 'audio/flac', mp4: 'video/mp4', webm: 'video/webm' };
+// Decide the real type from the first bytes (the file name and the browser's claim are not trusted).
+function sniff(b) {
+  if (b.length < 12) return null;
+  if (b.subarray(0, 3).toString('latin1') === 'ID3') return 'mp3';
+  if (b[0] === 0xFF && (b[1] & 0xE0) === 0xE0) return (b[1] & 0x06) === 0 ? 'aac' : 'mp3';
+  if (b.subarray(4, 8).toString('latin1') === 'ftyp') return b.subarray(8, 12).toString('latin1') === 'M4A ' ? 'm4a' : 'mp4';
+  if (b.subarray(0, 4).toString('latin1') === 'OggS') return 'ogg';
+  if (b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WAVE') return 'wav';
+  if (b.subarray(0, 4).toString('latin1') === 'fLaC') return 'flac';
+  if (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) return 'webm';
+  return null;
+}
+async function open({ mysql, dir, appKey }) {
+  if (mysql && mysql.pool) {
+    const P = mysql.pool;
+    await P.query('CREATE TABLE IF NOT EXISTS markaz_files (id CHAR(32) NOT NULL PRIMARY KEY, app VARCHAR(32) NOT NULL, ext VARCHAR(8) NOT NULL, orig VARCHAR(200), size BIGINT NOT NULL, by_user VARCHAR(64), saved_at BIGINT NOT NULL, KEY app_at (app, saved_at))');
+    await P.query('CREATE TABLE IF NOT EXISTS markaz_file_chunks (id CHAR(32) NOT NULL, idx INT NOT NULL, bytes MEDIUMBLOB NOT NULL, PRIMARY KEY (id, idx))');
+    return { kind: 'mysql',
+      async put(m, buf) { await P.execute('INSERT INTO markaz_files (id, app, ext, orig, size, by_user, saved_at) VALUES (?,?,?,?,?,?,?)', [m.id, appKey, m.ext, m.orig, buf.length, m.by, Date.now()]);
+        try { for (let i = 0, n = 0; i < buf.length; i += CH, n++) await P.execute('INSERT INTO markaz_file_chunks (id, idx, bytes) VALUES (?,?,?)', [m.id, n, buf.subarray(i, i + CH)]); }
+        catch (e) { await this.del(m.id); throw e; } },
+      async info(id) { const [r] = await P.execute('SELECT id, ext, orig, size, by_user, saved_at FROM markaz_files WHERE id = ?', [id]); return r[0] ? { id: r[0].id, ext: r[0].ext, orig: r[0].orig, size: Number(r[0].size), by: r[0].by_user, at: Number(r[0].saved_at) } : null; },
+      async range(id, s, e) { const [r] = await P.execute('SELECT idx, bytes FROM markaz_file_chunks WHERE id = ? AND idx BETWEEN ? AND ? ORDER BY idx', [id, Math.floor(s / CH), Math.floor(e / CH)]);
+        const all = Buffer.concat(r.map((x) => Buffer.from(x.bytes))); const off = Math.floor(s / CH) * CH; return all.subarray(s - off, e - off + 1); },
+      async list() { const [r] = await P.execute('SELECT id, ext, orig, size, by_user, saved_at FROM markaz_files WHERE app = ? ORDER BY saved_at DESC LIMIT 2000', [appKey]); return r.map((x) => ({ id: x.id, ext: x.ext, orig: x.orig, size: Number(x.size), by: x.by_user, at: Number(x.saved_at) })); },
+      async total() { const [r] = await P.execute('SELECT COALESCE(SUM(size),0) s FROM markaz_files WHERE app = ?', [appKey]); return Number(r[0].s); },
+      async del(id) { await P.execute('DELETE FROM markaz_file_chunks WHERE id = ?', [id]); await P.execute('DELETE FROM markaz_files WHERE id = ?', [id]); } };
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  const meta = (id) => { try { return JSON.parse(fs.readFileSync(path.join(dir, id + '.json'), 'utf8')); } catch { return null; } };
+  return { kind: 'disk',
+    async put(m, buf) { fs.writeFileSync(path.join(dir, m.id + '.bin'), buf); fs.writeFileSync(path.join(dir, m.id + '.json'), JSON.stringify({ id: m.id, ext: m.ext, orig: m.orig, size: buf.length, by: m.by, at: Date.now() })); },
+    async info(id) { return meta(id); },
+    async range(id, s, e) { const fd = fs.openSync(path.join(dir, id + '.bin'), 'r'); try { const b = Buffer.alloc(e - s + 1); fs.readSync(fd, b, 0, b.length, s); return b; } finally { fs.closeSync(fd); } },
+    async list() { return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => meta(f.slice(0, -5))).filter(Boolean).sort((a, b) => b.at - a.at); },
+    async total() { return (await this.list()).reduce((s, x) => s + x.size, 0); },
+    async del(id) { fs.rmSync(path.join(dir, id + '.bin'), { force: true }); fs.rmSync(path.join(dir, id + '.json'), { force: true }); } };
+}
+module.exports = { open, sniff, KINDS, newId: () => crypto.randomBytes(16).toString('hex') };
