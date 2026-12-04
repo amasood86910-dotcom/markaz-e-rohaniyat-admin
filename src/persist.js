@@ -23,7 +23,7 @@ async function openMysql(env = process.env, driver) {
       await pool.query('CREATE TABLE IF NOT EXISTS markaz_snapshots (k VARCHAR(32) NOT NULL PRIMARY KEY, saved_at BIGINT NOT NULL, bytes LONGBLOB NOT NULL)');
       const c1 = await pool.getConnection(), c2 = await pool.getConnection(); c1.release(); c2.release(); // two real logins, as later saves will use
       return {
-        enabled: true, mode, key,
+        enabled: true, mode, key, pool,
         async load() { let [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshots WHERE k = ?', [key]);
           if (!r || !r[0]) { try { [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshot WHERE id = 1'); } catch { r = []; } } // copy made by the first version of this feature
           return r && r[0] ? { savedAt: Number(r[0].saved_at), bytes: Buffer.from(r[0].bytes) } : null; },
