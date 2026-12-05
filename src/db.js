@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGE
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'audit log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'audit log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS versions_no_update BEFORE UPDATE ON versions BEGIN SELECT RAISE(ABORT,'versions are immutable'); END;
+CREATE TABLE IF NOT EXISTS members(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL COLLATE NOCASE, name TEXT, phone TEXT, note TEXT, status TEXT NOT NULL DEFAULT 'active' CHECK(status IN('active','disabled')), expires_at INTEGER, max_devices INTEGER NOT NULL DEFAULT 2, created_at INTEGER NOT NULL, last_seen INTEGER);
+CREATE TABLE IF NOT EXISTS member_devices(token_hash TEXT PRIMARY KEY, member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE, device TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER, ip TEXT);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);`);
   return db;
 }
@@ -105,6 +107,35 @@ function Store(file, { keyHex, baseUrl }) {
     versions: () => q('SELECT id,created_at,created_by,note,hash FROM versions ORDER BY id DESC LIMIT 100').all(),
     version: (id) => q('SELECT * FROM versions WHERE id=?').get(id),
     rollback(id, by) { return tx(() => { const v = S.version(id); if (!v) throw new C.VErr('Version not found'); const d = JSON.parse(v.draft_json); for (const n of C.NAMES) S.putSection(n, d[n], by); return S.publish(by, `Rollback to version ${id}`); }); },
+    // ---------- members (app users identified by an ID the khanqah hands out) ----------
+    signKey: require('node:crypto').createHmac('sha256', Buffer.from(keyHex, 'hex')).update('media-sign-v1').digest(),
+    memberCode() { const A = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ', b = require('node:crypto').randomBytes(8); let s = ''; for (let i = 0; i < 8; i++) s += A[b[i] % 32]; return 'AMR-' + s.slice(0, 4) + '-' + s.slice(4); },
+    memberClean(o, cur = {}) {
+      const t = (v, max, l) => { v = String(v == null ? '' : v).replace(/[\u0000-\u001F\u007F]/g, ' ').trim(); if (v.length > max) throw new C.VErr(`${l}: too long (max ${max})`); return v; };
+      const out = { name: t(o.name !== undefined ? o.name : cur.name, 80, 'Name'), phone: t(o.phone !== undefined ? o.phone : cur.phone, 30, 'Phone'), note: t(o.note !== undefined ? o.note : cur.note, 300, 'Note') };
+      const md = o.max_devices !== undefined ? Number(o.max_devices) : (cur.max_devices || 2); if (!Number.isInteger(md) || md < 1 || md > 10) throw new C.VErr('Devices: a whole number from 1 to 10'); out.max_devices = md;
+      let ex = o.expires_at !== undefined ? o.expires_at : cur.expires_at; if (ex === '' || ex == null) ex = null; else if (typeof ex === 'string') { if (!/^\d{4}-\d{2}-\d{2}$/.test(ex)) throw new C.VErr('Expiry: use YYYY-MM-DD'); ex = Date.parse(ex + 'T23:59:59Z'); if (!Number.isFinite(ex)) throw new C.VErr('Expiry: not a valid date'); } else if (!Number.isFinite(ex)) throw new C.VErr('Expiry: not a valid date'); out.expires_at = ex;
+      const st = o.status !== undefined ? o.status : (cur.status || 'active'); if (!['active', 'disabled'].includes(st)) throw new C.VErr('Status: active or disabled'); out.status = st; return out; },
+    createMember(o) { const v = S.memberClean(o || {}); let code; for (let i = 0; i < 10; i++) { code = S.memberCode(); if (!q('SELECT 1 FROM members WHERE code=?').get(code)) break; }
+      const r = q('INSERT INTO members(code,name,phone,note,status,expires_at,max_devices,created_at) VALUES(?,?,?,?,?,?,?,?)').run(code, v.name, v.phone, v.note, v.status, v.expires_at, v.max_devices, now()); return S.memberById(Number(r.lastInsertRowid)); },
+    memberById: (id) => q('SELECT * FROM members WHERE id=?').get(id),
+    listMembers: () => q('SELECT m.*, (SELECT count(*) FROM member_devices d WHERE d.member_id=m.id) AS devices FROM members m ORDER BY m.id DESC').all(),
+    patchMember(id, o) { const cur = S.memberById(id); if (!cur) throw new C.VErr('No such member'); const v = S.memberClean(o || {}, cur);
+      q('UPDATE members SET name=?,phone=?,note=?,status=?,expires_at=?,max_devices=? WHERE id=?').run(v.name, v.phone, v.note, v.status, v.expires_at, v.max_devices, id); if (v.status === 'disabled') q('DELETE FROM member_devices WHERE member_id=?').run(id); return S.memberById(id); },
+    deleteMember: (id) => q('DELETE FROM members WHERE id=?').run(id).changes,
+    resetDevices: (id) => q('DELETE FROM member_devices WHERE member_id=?').run(id).changes,
+    memberOk: (m) => !!m && m.status === 'active' && (!m.expires_at || m.expires_at > now()),
+    activate(code, device, ip) {
+      const bad = () => { const e = new C.VErr('ID not valid, disabled or expired / ID درست نہیں، بند ہے یا میعاد ختم ہو چکی ہے'); e.status = 403; return e; };
+      const m = q('SELECT * FROM members WHERE code=?').get(String(code || '').trim().toUpperCase()); if (!S.memberOk(m)) throw bad();
+      return tx(() => { const mine = q('SELECT 1 FROM member_devices WHERE member_id=? AND device=?').get(m.id, device);
+        if (!mine && q('SELECT count(*) c FROM member_devices WHERE member_id=?').get(m.id).c >= m.max_devices) { const e = new C.VErr('Device limit reached for this ID. Ask the khanqah to reset devices / اس ID کے لیے آلات کی حد پوری ہو گئی'); e.status = 409; throw e; }
+        q('DELETE FROM member_devices WHERE member_id=? AND device=?').run(m.id, device);
+        const token = require('node:crypto').randomBytes(32).toString('hex');
+        q('INSERT INTO member_devices(token_hash,member_id,device,created_at,last_seen,ip) VALUES(?,?,?,?,?,?)').run(K.sha(token), m.id, device, now(), now(), String(ip || '').slice(0, 64));
+        q('UPDATE members SET last_seen=? WHERE id=?').run(now(), m.id); return { token, member: { id: m.id, code: m.code, name: m.name || '', expires_at: m.expires_at } }; }); },
+    memberByToken(token) { if (!/^[a-f0-9]{64}$/.test(String(token || ''))) return null; const h = K.sha(token), d = q('SELECT member_id,last_seen FROM member_devices WHERE token_hash=?').get(h); if (!d) return null;
+      const m = S.memberById(d.member_id); if (m && (!d.last_seen || now() - d.last_seen > 60000)) { q('UPDATE member_devices SET last_seen=? WHERE token_hash=?').run(now(), h); q('UPDATE members SET last_seen=? WHERE id=?').run(now(), m.id); } return m || null; },
     // ---------- media ----------
     addMedia(name, mime, buf, orig, by) { q('INSERT INTO media(name,mime,size,orig,data,uploaded_by,at) VALUES(?,?,?,?,?,?,?)').run(name, mime, buf.length, String(orig || '').slice(0, 100), buf, by, now()); },
     getMedia: (name) => q('SELECT name,mime,size,data FROM media WHERE name=?').get(name),
