@@ -1,4 +1,5 @@
 'use strict';
+const MB = require('./members');
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const K = require('./cryptoutil'), C = require('./content'), F = require('./files');
 const PUB = path.join(__dirname, '..', 'public');
@@ -34,12 +35,29 @@ function createServer(store, opts = {}) {
   const R = (m, p, role, fn) => routes.push([m, new RegExp('^' + p.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), role, fn]);
 
   // ---------- public ----------
-  R('GET', '/content.json', null, (c) => { const p = store.published(); if (!p) return c.send(404, { error: 'Nothing published yet' }); c.send(200, p.output_json, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=60', ETag: `"${p.hash.slice(0, 32)}"` }); });
-  R('GET', '/media/:name', null, (c) => { if (!/^[a-f0-9]{32}\.(jpg|png|webp)$/.test(c.p.name)) throw new HttpErr(404, 'Not found'); const m = store.getMedia(c.p.name); if (!m) throw new HttpErr(404, 'Not found');
-    c.send(200, Buffer.from(m.data), { 'Content-Type': m.mime, 'Cache-Control': 'public, max-age=31536000, immutable', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Content-Security-Policy': "default-src 'none'; sandbox" }); });
+  R('GET', '/content.json', null, (c) => { const p = store.published(); if (!p) return c.send(404, { error: 'Nothing published yet' }); const sp = MB.split(p.hash, p.output_json); c.send(200, sp.pub, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=60', ETag: `"${p.hash.slice(0, 32)}${sp.on ? 'm' : ''}"` }); });
+  // members-only part of the content: needs the token the app got from /api/app/activate
+  const CORSH = { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin' };
+  const bearer = (c) => { const m = /^Bearer ([a-f0-9]{64})$/.exec(c.req.headers.authorization || ''); return m ? m[1] : ''; };
+  R('POST', '/api/app/activate', null, async (c) => {
+    if (limited('A' + c.ip, 15, 10 * 60000)) throw new HttpErr(429, 'Too many attempts. Try again later. / بہت زیادہ کوششیں، بعد میں کوشش کریں');
+    const b = await readJson(c.req, 1000); const device = String(b.device || ''); if (!/^[A-Za-z0-9_-]{8,64}$/.test(device)) throw new HttpErr(400, 'Bad device id');
+    let r; try { r = store.activate(b.code, device, c.ip); } catch (e) { if (e.status === 403) store.audit('app', 'member.activate.fail', String(b.code || '').slice(0, 14), c.ip); throw e; }
+    store.audit('app', 'member.activate', r.member.code, c.ip); c.send(200, r, { ...CORSH, 'Cache-Control': 'no-store' }); });
+  R('GET', '/app/private.json', null, (c) => {
+    const m = store.memberByToken(bearer(c)); const H = { ...CORSH, 'Cache-Control': 'no-store' };
+    if (!m) return c.send(401, { error: 'Sign in again / دوبارہ ID درج کریں' }, H); if (!store.memberOk(m)) return c.send(403, { error: 'Membership ended / رکنیت ختم ہو چکی ہے' }, H);
+    const p = store.published(); if (!p) return c.send(404, { error: 'Nothing published yet' }, H); const sp = MB.split(p.hash, p.output_json);
+    c.send(200, { member: { code: m.code, name: m.name || '', expires_at: m.expires_at }, sections: JSON.parse(MB.sign(store.signKey, JSON.stringify(sp.priv), m.id)) }, H); });
+  // may this request fetch the file? public content, a signed members link, or a signed-in admin
+  const allowFile = (c, name) => { const p = store.published(); if (p) { const sp = MB.split(p.hash, p.output_json); if (!sp.on || sp.names.has(name)) return 'public'; }
+    const mid = MB.check(store.signKey, name, c.url.searchParams); if (mid && store.memberOk(store.memberById(mid))) return 'member';
+    const t = cookies(c.req)[cookieName]; if (t && store.getSession(t)) return 'admin'; throw new HttpErr(403, 'Members only'); };
+  R('GET', '/media/:name', null, (c) => { if (!/^[a-f0-9]{32}\.(jpg|png|webp)$/.test(c.p.name)) throw new HttpErr(404, 'Not found'); const m = store.getMedia(c.p.name); if (!m) throw new HttpErr(404, 'Not found'); const who = allowFile(c, c.p.name);
+    c.send(200, Buffer.from(m.data), { 'Content-Type': m.mime, 'Cache-Control': who === 'public' ? 'public, max-age=31536000, immutable' : 'private, max-age=3600', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Content-Security-Policy': "default-src 'none'; sandbox" }); });
   R('GET', '/f/:name', null, async (c) => { const m = /^([a-f0-9]{32})\.(mp3|aac|m4a|ogg|wav|flac|mp4|webm)$/.exec(c.p.name); if (!m || !files) throw new HttpErr(404, 'Not found');
-    const f = await files.info(m[1]); if (!f || f.ext !== m[2]) throw new HttpErr(404, 'Not found');
-    const H = { 'Content-Type': F.KINDS[f.ext], 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=31536000, immutable', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Content-Security-Policy': "default-src 'none'; sandbox" };
+    const f = await files.info(m[1]); if (!f || f.ext !== m[2]) throw new HttpErr(404, 'Not found'); const who = allowFile(c, c.p.name);
+    const H = { 'Content-Type': F.KINDS[f.ext], 'Accept-Ranges': 'bytes', 'Cache-Control': who === 'public' ? 'public, max-age=31536000, immutable' : 'private, max-age=3600', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Content-Security-Policy': "default-src 'none'; sandbox" };
     let s = 0, e = f.size - 1, st = 200; const rg = /^bytes=(\d*)-(\d*)$/.exec(c.req.headers.range || '');
     if (rg && (rg[1] || rg[2])) { if (rg[1]) { s = Number(rg[1]); if (rg[2]) e = Math.min(Number(rg[2]), f.size - 1); } else { s = Math.max(0, f.size - Number(rg[2])); } if (s > e || s >= f.size) return c.send(416, '', { ...H, 'Content-Range': 'bytes */' + f.size }); st = 206; H['Content-Range'] = `bytes ${s}-${e}/${f.size}`; }
     c.send(st, await files.range(m[1], s, e), H); });
@@ -78,7 +96,7 @@ function createServer(store, opts = {}) {
 
   // ---------- content ----------
   R('GET', '/api/draft', 'editor', (c) => c.send(200, { draft: store.getDraft(), meta: store.draftMeta(), status: store.status() }));
-  R('PUT', '/api/draft/:section', 'editor', async (c) => { if (!C.NAMES.includes(c.p.section)) throw new HttpErr(404, 'Unknown section');
+  R('PUT', '/api/draft/:section', 'editor', async (c) => { if (!C.NAMES.includes(c.p.section)) throw new HttpErr(404, 'Unknown section'); if (c.p.section === 'protect' && c.s.role !== 'owner') throw new HttpErr(403, 'Only an owner can change security settings');
     const b = await readJson(c.req, 4e6); const v = store.putSection(c.p.section, b.value, c.s.username); store.audit(c.s.username, 'draft.save', c.p.section, c.ip); c.send(200, { value: v, status: store.status() }); });
   R('GET', '/api/preview', 'editor', (c) => { try { c.send(200, store.preview()); } catch (e) { throw new HttpErr(400, e.message); } });
   R('POST', '/api/publish', 'publisher', async (c) => { const b = await readJson(c.req, 5000); let id; try { id = store.publish(c.s.username, b.note); } catch (e) { throw new HttpErr(400, 'Cannot publish: ' + e.message); }
@@ -116,6 +134,13 @@ function createServer(store, opts = {}) {
     await files.del(c.p.id); store.audit(c.s.username, 'file.delete', c.p.id, c.ip); c.send(200, { ok: true }); });
 
   // ---------- users & audit ----------
+  // ---------- members (owner only) ----------
+  const mem = (c) => { const m = store.memberById(Number(c.p.id)); if (!m) throw new HttpErr(404, 'No such member'); return m; };
+  R('GET', '/api/members', 'owner', (c) => c.send(200, { members: store.listMembers() }));
+  R('POST', '/api/members', 'owner', async (c) => { const b = await readJson(c.req, 4000); const m = store.createMember(b); store.audit(c.s.username, 'member.create', `${m.code} ${m.name}`.trim(), c.ip); c.send(200, { member: m }); });
+  R('PATCH', '/api/members/:id', 'owner', async (c) => { const t = mem(c); const b = await readJson(c.req, 4000); const m = store.patchMember(t.id, b); store.audit(c.s.username, 'member.update', `${t.code} ${JSON.stringify(b).slice(0, 150)}`, c.ip); c.send(200, { member: m }); });
+  R('POST', '/api/members/:id/reset-devices', 'owner', (c) => { const t = mem(c); store.resetDevices(t.id); store.audit(c.s.username, 'member.reset', t.code, c.ip); c.send(200, { ok: true }); });
+  R('DELETE', '/api/members/:id', 'owner', (c) => { const t = mem(c); store.deleteMember(t.id); store.audit(c.s.username, 'member.delete', t.code, c.ip); c.send(200, { ok: true }); });
   R('GET', '/api/users', 'owner', (c) => c.send(200, { users: store.listAdmins() }));
   R('POST', '/api/users', 'owner', async (c) => { const b = await readJson(c.req, 4000); const r = store.createAdmin(String(b.username || ''), String(b.password || ''), String(b.role || 'editor')); store.audit(c.s.username, 'user.create', `${b.username} (${b.role})`, c.ip); c.send(200, { id: r.id, note: 'The new user sees the 2-step setup secret at first login.' }); });
   R('PATCH', '/api/users/:id', 'owner', async (c) => { const id = Number(c.p.id), b = await readJson(c.req, 2000), t = store.adminById(id); if (!t) throw new HttpErr(404, 'No such user');
@@ -135,11 +160,11 @@ function createServer(store, opts = {}) {
       if (limited('G' + c.ip, 600, 60000)) throw new HttpErr(429, 'Slow down');
       c.url = new URL(req.url, 'http://x'); if (req.url.length > 2000) throw new HttpErr(414, 'URL too long');
       let m = req.method; if (m === 'HEAD') m = 'GET';
-      if (m === 'OPTIONS' && ['/content.json'].includes(c.url.pathname)) { res.writeHead(204, { ...SEC, 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET' }); return res.end(); }
+      if (m === 'OPTIONS' && ['/content.json', '/app/private.json', '/api/app/activate'].includes(c.url.pathname)) { res.writeHead(204, { ...SEC, 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '600' }); return res.end(); }
       let route = null;
       for (const r of routes) { if (r[0] !== m) continue; const mm = r[1].exec(c.url.pathname); if (mm) { route = r; c.p = { ...mm.groups }; break; } }
       if (!route) { if (m === 'GET' && !c.url.pathname.startsWith('/api/')) return serveStatic(c); throw new HttpErr(404, 'Not found'); }
-      if (m !== 'GET') { // CSRF layer 1: Origin must be our own host
+      if (m !== 'GET' && c.url.pathname !== '/api/app/activate') { // CSRF layer 1 (the app sends no cookies, so the activate call is exempt): Origin must be our own host
         const o = req.headers.origin; if (o) { let h; try { h = new URL(o).host; } catch {} if (h !== req.headers.host) throw new HttpErr(403, 'Bad origin'); } else if (route[2]) throw new HttpErr(403, 'Origin required'); }
       const need = route[2];
       if (need) {
