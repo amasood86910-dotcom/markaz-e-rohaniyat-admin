@@ -55,9 +55,9 @@ function createServer(store, opts = {}) {
     const t = cookies(c.req)[cookieName]; if (t && store.getSession(t)) return 'admin'; throw new HttpErr(403, 'Members only'); };
   R('GET', '/media/:name', null, (c) => { if (!/^[a-f0-9]{32}\.(jpg|png|webp)$/.test(c.p.name)) throw new HttpErr(404, 'Not found'); const m = store.getMedia(c.p.name); if (!m) throw new HttpErr(404, 'Not found'); const who = allowFile(c, c.p.name);
     c.send(200, Buffer.from(m.data), { 'Content-Type': m.mime, 'Cache-Control': who === 'public' ? 'public, max-age=31536000, immutable' : 'private, max-age=3600', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Content-Security-Policy': "default-src 'none'; sandbox" }); });
-  R('GET', '/f/:name', null, async (c) => { const m = /^([a-f0-9]{32})\.(mp3|aac|m4a|ogg|wav|flac|mp4|webm)$/.exec(c.p.name); if (!m || !files) throw new HttpErr(404, 'Not found');
+  R('GET', '/f/:name', null, async (c) => { const m = /^([a-f0-9]{32})\.(mp3|aac|m4a|ogg|wav|flac|pdf|mp4|webm)$/.exec(c.p.name); if (!m || !files) throw new HttpErr(404, 'Not found');
     const f = await files.info(m[1]); if (!f || f.ext !== m[2]) throw new HttpErr(404, 'Not found'); const who = allowFile(c, c.p.name);
-    const H = { 'Content-Type': F.KINDS[f.ext], 'Accept-Ranges': 'bytes', 'Cache-Control': who === 'public' ? 'public, max-age=31536000, immutable' : 'private, max-age=3600', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Content-Security-Policy': "default-src 'none'; sandbox" };
+    const H = { 'Content-Type': F.KINDS[f.ext], 'Accept-Ranges': 'bytes', 'Cache-Control': who === 'public' ? 'public, max-age=31536000, immutable' : 'private, max-age=3600', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', ...(f.ext === 'pdf' ? { 'Content-Disposition': 'inline' } : { 'Content-Security-Policy': "default-src 'none'; sandbox" }) };
     let s = 0, e = f.size - 1, st = 200; const rg = /^bytes=(\d*)-(\d*)$/.exec(c.req.headers.range || '');
     if (rg && (rg[1] || rg[2])) { if (rg[1]) { s = Number(rg[1]); if (rg[2]) e = Math.min(Number(rg[2]), f.size - 1); } else { s = Math.max(0, f.size - Number(rg[2])); } if (s > e || s >= f.size) return c.send(416, '', { ...H, 'Content-Range': 'bytes */' + f.size }); st = 206; H['Content-Range'] = `bytes ${s}-${e}/${f.size}`; }
     c.send(st, await files.range(m[1], s, e), H); });
@@ -122,16 +122,23 @@ function createServer(store, opts = {}) {
     store.delMedia(c.p.name); store.audit(c.s.username, 'media.delete', c.p.name, c.ip); c.send(200, { ok: true }); });
 
   // ---------- audio / video files ----------
-  R('GET', '/api/files', 'editor', async (c) => { if (!files) return c.send(200, { enabled: false, files: [] }); c.send(200, { enabled: true, kind: files.kind, maxMb: MAXF / 1048576, totalMb: Math.round((await files.total()) / 1048576), capMb: MAXTOTAL / 1048576, files: (await files.list()).map((x) => ({ ...x, url: `/f/${x.id}.${x.ext}`, mime: F.KINDS[x.ext] })) }); });
+  R('GET', '/api/files', 'editor', async (c) => { if (!files) return c.send(200, { enabled: false, files: [] }); c.send(200, { enabled: true, kind: files.kind, maxMb: MAXF / 1048576, totalMb: Math.round((await files.total()) / 1048576), capMb: MAXTOTAL / 1048576, files: (await files.list()).filter((x) => (c.url.searchParams.get('kind') === 'pdf') === (x.ext === 'pdf')).map((x) => ({ ...x, url: `/f/${x.id}.${x.ext}`, mime: F.KINDS[x.ext] })) }); });
   R('POST', '/api/files', 'editor', async (c) => { if (!files) throw new HttpErr(400, 'File storage is not available'); if (limited('U' + c.s.admin_id, 400, 3600000)) throw new HttpErr(429, 'Too many uploads. Try again later.');
     const len = Number(c.req.headers['content-length'] || 0); if (len > MAXF) { throw new HttpErr(413, `File too large (max ${MAXF / 1048576} MB). Use a YouTube / Drive link for bigger videos.`); }
-    const buf = await readBody(c.req, MAXF); const ext = F.sniff(buf); if (!ext) throw new HttpErr(400, 'Only real MP3, AAC, M4A, OGG, WAV, FLAC, MP4 or WebM files are accepted');
+    const buf = await readBody(c.req, MAXF); const ext = F.sniff(buf); const wantPdf = c.url.searchParams.get('want') === 'pdf'; if (wantPdf ? ext !== 'pdf' : (!ext || ext === 'pdf')) throw new HttpErr(400, wantPdf ? 'Only real PDF files are accepted here' : 'Only real MP3, AAC, M4A, OGG, WAV, FLAC, MP4 or WebM files are accepted');
     if ((await files.total()) + buf.length > MAXTOTAL) throw new HttpErr(400, 'File storage is full. Delete old files first.');
     const id = F.newId(); const orig = String(c.url.searchParams.get('name') || '').replace(/[\u0000-\u001f<>"\\]/g, '').slice(0, 150);
     await files.put({ id, ext, orig, by: c.s.username }, buf); store.audit(c.s.username, 'file.upload', `${id}.${ext} ${(buf.length / 1048576).toFixed(1)}MB`, c.ip); c.send(200, { id, ext, url: `/f/${id}.${ext}`, size: buf.length, orig }); });
   R('DELETE', '/api/files/:id', 'publisher', async (c) => { if (!files || !/^[a-f0-9]{32}$/.test(c.p.id)) throw new HttpErr(400, 'Bad id'); const pub = store.published();
     if (JSON.stringify(store.getDraft()).includes(c.p.id) || (pub && pub.output_json.includes(c.p.id))) throw new HttpErr(409, 'This file is used in the draft or the live app. Remove it from the content (and publish) first.');
     await files.del(c.p.id); store.audit(c.s.username, 'file.delete', c.p.id, c.ip); c.send(200, { ok: true }); });
+
+  // ---------- library: import a PDF directory, clean up ----------
+  const lib = files ? require('./libimport').createImporter({ files, store, maxFile: MAXF, maxTotal: MAXTOTAL, allowPrivate: process.env.IMPORT_ALLOW_PRIVATE === '1' || opts.allowPrivateImport === true }) : null;
+  R('POST', '/api/library/import', 'publisher', async (c) => { if (!lib) throw new HttpErr(400, 'File storage is not available'); const b = await readJson(c.req, 4000); if (limited('LI' + c.s.admin_id, 20, 3600000)) throw new HttpErr(429, 'Too many imports. Try again later.');
+    try { const id = lib.start(b.url, { category: b.category, byFolder: b.byFolder === true, createCats: b.createCats !== false }, c.s.username); c.send(200, { id }); } catch (e) { throw new HttpErr(e.status || 400, e.message); } });
+  R('GET', '/api/library/import/:id', 'editor', (c) => { const j = lib && lib.get(c.p.id); if (!j) throw new HttpErr(404, 'No such import'); c.send(200, j); });
+  R('POST', '/api/library/cleanup', 'publisher', async (c) => { if (!lib) throw new HttpErr(400, 'File storage is not available'); const r = await lib.cleanup(); store.audit(c.s.username, 'library.cleanup', `${r.removed} files ${r.mb} MB`, c.ip); c.send(200, r); });
 
   // ---------- users & audit ----------
   // ---------- members (owner only) ----------
