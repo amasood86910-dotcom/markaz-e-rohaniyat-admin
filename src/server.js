@@ -44,20 +44,68 @@ function createServer(store, opts = {}) {
     const b = await readJson(c.req, 1000); const device = String(b.device || ''); if (!/^[A-Za-z0-9_-]{8,64}$/.test(device)) throw new HttpErr(400, 'Bad device id');
     let r; try { r = store.activate(b.code, device, c.ip); } catch (e) { if (e.status === 403) store.audit('app', 'member.activate.fail', String(b.code || '').slice(0, 14), c.ip); throw e; }
     store.audit('app', 'member.activate', r.member.code, c.ip); c.send(200, r, { ...CORSH, 'Cache-Control': 'no-store' }); });
+  // who is asking? an account token (new) or a legacy member-ID token
+  const viewer = (c) => { const t = bearer(c); if (!t) return { kind: 'guest', premium: false }; const a = store.accountByToken(t); if (a) { const m = store.accountMember(a); return { kind: 'account', acc: a, member: m, premium: store.accountPremium(a) }; }
+    const m = store.memberByToken(t); if (m) return { kind: 'member', member: m, premium: store.memberOk(m) }; return { kind: 'guest', premium: false, stale: true }; };
   R('GET', '/app/private.json', null, (c) => {
-    const m = store.memberByToken(bearer(c)); const H = { ...CORSH, 'Cache-Control': 'no-store' };
-    if (!m) return c.send(401, { error: 'Sign in again / دوبارہ ID درج کریں' }, H); if (!store.memberOk(m)) return c.send(403, { error: 'Membership ended / رکنیت ختم ہو چکی ہے' }, H);
+    const v = viewer(c); const H = { ...CORSH, 'Cache-Control': 'no-store' }; const m = v.member;
+    if (v.kind === 'guest') return c.send(401, { error: 'Sign in again / دوبارہ لاگ ان کریں' }, H);
+    if (!v.premium) return c.send(403, { error: 'Premium needed / پریمیم درکار ہے', code: 'premium' }, H);
     const p = store.published(); if (!p) return c.send(404, { error: 'Nothing published yet' }, H); const sp = MB.split(p.hash, p.output_json);
     c.send(200, { member: { code: m.code, name: m.name || '', expires_at: m.expires_at }, sections: JSON.parse(MB.sign(store.signKey, JSON.stringify(sp.priv), m.id)) }, H); });
+  // ---------- user accounts for the app (email + password) ----------
+  const mailer = require('./mail'); const mailCfg = mailer.config(process.env);
+  const sendMail = opts.sendMail || (mailCfg ? (to, sub, txt) => mailer.send(mailCfg, to, sub, txt) : null);
+  const APPH = { ...CORSH, 'Cache-Control': 'no-store' }; const A = (c, code, body) => c.send(code, body, APPH);
+  const devId = (b) => { const d = String(b.device || ''); if (!/^[A-Za-z0-9_-]{8,64}$/.test(d)) throw new HttpErr(400, 'Bad device id'); return d; };
+  const fails = new Map(); // wrong-password counter: only failures count, a success clears it
+  const failCheck = (key, max) => { const f = fails.get(key); if (f && f.reset > Date.now() && f.n >= max) throw new HttpErr(429, 'Too many wrong attempts. Try again in 15 minutes. / غلط کوششیں بہت ہو گئیں، 15 منٹ بعد کوشش کریں'); };
+  const failAdd = (key) => { const n = Date.now(); let f = fails.get(key); if (!f || f.reset < n) { f = { n: 0, reset: n + 900000 }; fails.set(key, f); } f.n++; if (fails.size > 5000) for (const [k, v] of fails) if (v.reset < n) fails.delete(k); };
+  const slow = (c, key, n, ms) => { if (limited(key, n, ms)) throw new HttpErr(429, 'Too many attempts. Try again later. / بہت زیادہ کوششیں، بعد میں کوشش کریں'); };
+  const mask = (e) => String(e || '').replace(/^(.).*(@.*)$/, '$1***$2');
+  const accView = (a) => { const m = store.accountMember(a), prem = store.accountPremium(a); return { name: a.name, email: a.email, phone: a.phone, premium: prem, expires_at: prem && m ? m.expires_at : null, code: prem && m && !m.auto ? m.code : '', created_at: a.created_at }; };
+  const needAcc = (c) => { const a = store.accountByToken(bearer(c)); if (!a) throw new HttpErr(401, 'Sign in again / دوبارہ لاگ ان کریں'); return a; };
+  const mailCode = async (a, purpose) => { const code = store.makeCode(a.id, purpose); const ur = purpose === 'verify' ? 'ای میل کی تصدیق' : 'پاس ورڈ بدلنے'; const en = purpose === 'verify' ? 'Email verification' : 'Password reset';
+    await sendMail(a.email, `${en} code: ${code}`, `السلام علیکم ${a.name},\n\n${ur} کا کوڈ: ${code}\n${en} code: ${code}\n\n${purpose === 'verify' ? 'This code is valid for 24 hours.' : 'This code is valid for 15 minutes.'}\nIf you did not ask for this, ignore this email.\n\nالمصطفیٰ مرکزِ روحانیت`); };
+  R('GET', '/api/app/info', null, (c) => A(c, 200, { email_verification: !!sendMail }));
+  R('POST', '/api/app/register', null, async (c) => { slow(c, 'RG' + c.ip, 10, 3600000); const b = await readJson(c.req, 2000); const device = devId(b);
+    const a = store.createAccount({ name: b.name, email: b.email, phone: b.phone, password: b.password, verified: !sendMail }); store.audit('app', 'account.register', mask(a.email), c.ip);
+    if (!sendMail) return A(c, 200, { token: store.accNewSession(a, device, c.ip), account: accView(a) });
+    let sent = true; try { await mailCode(a, 'verify'); } catch (e) { sent = false; store.audit('app', 'account.mail.fail', e.message.slice(0, 120), c.ip); } A(c, 200, { need_verify: true, mail_sent: sent }); });
+  R('POST', '/api/app/verify', null, async (c) => { const b = await readJson(c.req, 1000); const device = devId(b); slow(c, 'VF' + c.ip, 20, 3600000); const a = store.accountByEmail(b.email);
+    if (!a) throw new HttpErr(400, 'The code is wrong or expired / کوڈ غلط ہے یا میعاد ختم'); store.useCode(a.id, 'verify', b.code); store.markVerified(a.id); A(c, 200, { token: store.accNewSession(a, device, c.ip), account: accView(store.accountById(a.id)) }); });
+  R('POST', '/api/app/resend', null, async (c) => { const b = await readJson(c.req, 1000); slow(c, 'RS' + c.ip, 10, 3600000); const a = store.accountByEmail(b.email);
+    if (sendMail && a && !a.verified && !limited('RSE' + a.id, 1, 60000)) { try { await mailCode(a, 'verify'); } catch (e) { store.audit('app', 'account.mail.fail', e.message.slice(0, 120), c.ip); } } A(c, 200, { ok: true }); });
+  R('POST', '/api/app/login', null, async (c) => { const b = await readJson(c.req, 1000); const device = devId(b); const ek = 'LE' + String(b.email || '').toLowerCase().slice(0, 120), ik = 'LG' + c.ip; slow(c, 'LGA' + c.ip, 200, 900000); failCheck(ek, 8); failCheck(ik, 40);
+    try { const r = store.accLogin(b.email, b.password, device, c.ip); fails.delete(ek); store.audit('app', 'account.login', mask(r.account.email), c.ip); A(c, 200, { token: r.token, account: accView(r.account) }); }
+    catch (e) { if (e.need_verify) return A(c, 403, { error: e.message, need_verify: true }); if (e.status === 401) { failAdd(ek); failAdd(ik); } throw e; } });
+  R('POST', '/api/app/logout', null, (c) => { store.accLogout(bearer(c)); A(c, 200, { ok: true }); });
+  R('GET', '/api/app/me', null, (c) => { const a = needAcc(c); A(c, 200, { account: accView(a), email_verification: !!sendMail }); });
+  R('POST', '/api/app/forgot', null, async (c) => { const b = await readJson(c.req, 1000); slow(c, 'FG' + c.ip, 10, 3600000); let a = null; try { a = store.accountByEmail(store.accEmail(b.email)); } catch {}
+    if (sendMail && a && a.status === 'active' && !limited('FGE' + a.id, 3, 900000)) { try { await mailCode(a, 'reset'); } catch (e) { store.audit('app', 'account.mail.fail', e.message.slice(0, 120), c.ip); } } A(c, 200, { ok: true, email_on: !!sendMail }); });
+  R('POST', '/api/app/reset', null, async (c) => { const b = await readJson(c.req, 1000); slow(c, 'RT' + c.ip, 20, 3600000); const a = store.accountByEmail(b.email); if (!a) throw new HttpErr(400, 'The code is wrong or expired / کوڈ غلط ہے یا میعاد ختم');
+    store.accPw(b.password); store.useCode(a.id, 'reset', b.code); store.accSetPassword(a.id, b.password); store.markVerified(a.id); store.audit('app', 'account.reset', mask(a.email), c.ip); A(c, 200, { ok: true }); });
+  R('POST', '/api/app/password', null, async (c) => { const a = needAcc(c); const b = await readJson(c.req, 1000); failCheck('PW' + a.id, 8);
+    if (!K.verifyPassword(String(b.old || '').slice(0, 100), a.pass)) { failAdd('PW' + a.id); throw new HttpErr(403, 'Old password is wrong / پرانا پاس ورڈ غلط ہے'); } store.accSetPassword(a.id, b.password, bearer(c)); store.audit('app', 'account.password', mask(a.email), c.ip); A(c, 200, { ok: true }); });
+  R('POST', '/api/app/redeem', null, async (c) => { const a = needAcc(c); const b = await readJson(c.req, 500); slow(c, 'RD' + a.id, 10, 900000); const m = store.redeem(a.id, b.code); store.audit('app', 'account.redeem', `${mask(a.email)} ${m.code}`, c.ip); A(c, 200, { account: accView(store.accountById(a.id)) }); });
+  R('POST', '/api/app/delete', null, async (c) => { const a = needAcc(c); const b = await readJson(c.req, 1000); failCheck('DL' + a.id, 5);
+    if (!K.verifyPassword(String(b.password || '').slice(0, 100), a.pass)) { failAdd('DL' + a.id); throw new HttpErr(403, 'Password is wrong / پاس ورڈ غلط ہے'); } store.deleteAccount(a.id); store.audit('app', 'account.delete', mask(a.email), c.ip); A(c, 200, { ok: true }); });
+  // a book's PDF: a short signed link. free books: read-only link for everyone; premium members get a full link (download allowed); premium-only books need a paid account
+  R('POST', '/api/app/pdf-link', null, async (c) => { slow(c, 'PL' + c.ip, 120, 600000); const b = await readJson(c.req, 500); const v = viewer(c);
+    const p = store.published(); if (!p) throw new HttpErr(404, 'Nothing published yet'); const sp = MB.split(p.hash, p.output_json); const it = sp.libmap[String(b.k || '')]; if (!it) throw new HttpErr(404, 'Book not found');
+    const lockedSec = sp.on && sp.locked.includes('library');
+    if ((it.premium || lockedSec) && !v.premium) return A(c, v.kind === 'guest' ? 401 : 403, { error: 'This book is for premium members / یہ کتاب پریمیم ممبران کے لیے ہے', code: v.kind === 'guest' ? 'login' : 'premium' });
+    if (!it.name) return A(c, 200, { kind: 'ext', url: it.url });
+    const mid = v.premium ? v.member.id : -1; A(c, 200, { kind: 'pdf', mode: v.premium ? 'full' : 'read', url: it.url + MB.pdfQuery(store.signKey, it.name, mid), size: undefined }); });
   // may this request fetch the file? public content, a signed members link, or a signed-in admin
   const allowFile = (c, name) => { const p = store.published(); if (p) { const sp = MB.split(p.hash, p.output_json); if (!sp.on || sp.names.has(name)) return 'public'; }
-    const mid = MB.check(store.signKey, name, c.url.searchParams); if (mid && store.memberOk(store.memberById(mid))) return 'member';
+    const mid = MB.check(store.signKey, name, c.url.searchParams); if (mid > 0 && store.memberOk(store.memberById(mid))) return 'member'; if (mid === -1 && /\.pdf$/.test(name)) return 'reader';
     const t = cookies(c.req)[cookieName]; if (t && store.getSession(t)) return 'admin'; throw new HttpErr(403, 'Members only'); };
   R('GET', '/media/:name', null, (c) => { if (!/^[a-f0-9]{32}\.(jpg|png|webp)$/.test(c.p.name)) throw new HttpErr(404, 'Not found'); const m = store.getMedia(c.p.name); if (!m) throw new HttpErr(404, 'Not found'); const who = allowFile(c, c.p.name);
     c.send(200, Buffer.from(m.data), { 'Content-Type': m.mime, 'Cache-Control': who === 'public' ? 'public, max-age=31536000, immutable' : 'private, max-age=3600', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Content-Security-Policy': "default-src 'none'; sandbox" }); });
   R('GET', '/f/:name', null, async (c) => { const m = /^([a-f0-9]{32})\.(mp3|aac|m4a|ogg|wav|flac|pdf|mp4|webm)$/.exec(c.p.name); if (!m || !files) throw new HttpErr(404, 'Not found');
     const f = await files.info(m[1]); if (!f || f.ext !== m[2]) throw new HttpErr(404, 'Not found'); const who = allowFile(c, c.p.name);
-    const H = { 'Content-Type': F.KINDS[f.ext], 'Accept-Ranges': 'bytes', 'Cache-Control': who === 'public' ? 'public, max-age=31536000, immutable' : 'private, max-age=3600', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', ...(f.ext === 'pdf' ? { 'Content-Disposition': 'inline' } : { 'Content-Security-Policy': "default-src 'none'; sandbox" }) };
+    const H = { 'Content-Type': F.KINDS[f.ext], 'Accept-Ranges': 'bytes', 'Cache-Control': f.ext === 'pdf' ? 'private, no-store' : who === 'public' ? 'public, max-age=31536000, immutable' : 'private, max-age=3600', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', ...(f.ext === 'pdf' ? { 'Content-Disposition': who !== 'reader' && c.url.searchParams.get('dl') === '1' ? `attachment; filename="book.pdf"; filename*=UTF-8''${encodeURIComponent(String(f.orig || 'book.pdf').replace(/[\r\n"]/g, ''))}` : 'inline' } : { 'Content-Security-Policy': "default-src 'none'; sandbox" }) };
     let s = 0, e = f.size - 1, st = 200; const rg = /^bytes=(\d*)-(\d*)$/.exec(c.req.headers.range || '');
     if (rg && (rg[1] || rg[2])) { if (rg[1]) { s = Number(rg[1]); if (rg[2]) e = Math.min(Number(rg[2]), f.size - 1); } else { s = Math.max(0, f.size - Number(rg[2])); } if (s > e || s >= f.size) return c.send(416, '', { ...H, 'Content-Range': 'bytes */' + f.size }); st = 206; H['Content-Range'] = `bytes ${s}-${e}/${f.size}`; }
     c.send(st, await files.range(m[1], s, e), H); });
@@ -148,6 +196,17 @@ function createServer(store, opts = {}) {
   R('PATCH', '/api/members/:id', 'owner', async (c) => { const t = mem(c); const b = await readJson(c.req, 4000); const m = store.patchMember(t.id, b); store.audit(c.s.username, 'member.update', `${t.code} ${JSON.stringify(b).slice(0, 150)}`, c.ip); c.send(200, { member: m }); });
   R('POST', '/api/members/:id/reset-devices', 'owner', (c) => { const t = mem(c); store.resetDevices(t.id); store.audit(c.s.username, 'member.reset', t.code, c.ip); c.send(200, { ok: true }); });
   R('DELETE', '/api/members/:id', 'owner', (c) => { const t = mem(c); store.deleteMember(t.id); store.audit(c.s.username, 'member.delete', t.code, c.ip); c.send(200, { ok: true }); });
+  // ---------- admin: user accounts ----------
+  const acct = (c) => { const a = store.accountById(Number(c.p.id)); if (!a) throw new HttpErr(404, 'No such account'); return a; };
+  R('GET', '/api/accounts', 'owner', (c) => c.send(200, { accounts: store.listAccounts(c.url.searchParams.get('q')), email_on: !!sendMail, members_on: true }));
+  R('PATCH', '/api/accounts/:id', 'owner', async (c) => { const a = acct(c); const b = await readJson(c.req, 3000); const r = store.patchAccount(a.id, b); store.audit(c.s.username, 'account.update', `${a.email} ${JSON.stringify(b).slice(0, 150)}`, c.ip); c.send(200, { ok: true, status: r.status }); });
+  R('POST', '/api/accounts/:id/premium', 'owner', async (c) => { const a = acct(c); const b = await readJson(c.req, 500); let until = b.until === undefined ? undefined : (b.until || null);
+    if (typeof until === 'string') { if (!/^\d{4}-\d{2}-\d{2}$/.test(until)) throw new HttpErr(400, 'Expiry: use YYYY-MM-DD'); until = Date.parse(until + 'T23:59:59Z'); if (!Number.isFinite(until)) throw new HttpErr(400, 'Expiry: not a valid date'); }
+    store.setPremium(a.id, { on: b.on === true, until }); store.audit(c.s.username, b.on === true ? 'account.premium.on' : 'account.premium.off', `${a.email} until=${until || 'none'}`, c.ip); c.send(200, { ok: true }); });
+  R('POST', '/api/accounts/:id/reset-devices', 'owner', (c) => { const a = acct(c); store.resetAccountDevices(a.id); store.audit(c.s.username, 'account.devices.reset', a.email, c.ip); c.send(200, { ok: true }); });
+  R('POST', '/api/accounts/:id/password', 'owner', async (c) => { const a = acct(c); const b = await readJson(c.req, 500); const pw = b.password ? String(b.password) : require('node:crypto').randomBytes(6).toString('base64url');
+    store.accSetPassword(a.id, pw); store.markVerified(a.id); store.audit(c.s.username, 'account.password.admin', a.email, c.ip); c.send(200, { ok: true, password: pw }); });
+  R('DELETE', '/api/accounts/:id', 'owner', (c) => { const a = acct(c); store.deleteAccount(a.id); store.audit(c.s.username, 'account.delete.admin', a.email, c.ip); c.send(200, { ok: true }); });
   R('GET', '/api/users', 'owner', (c) => c.send(200, { users: store.listAdmins() }));
   R('POST', '/api/users', 'owner', async (c) => { const b = await readJson(c.req, 4000); const r = store.createAdmin(String(b.username || ''), String(b.password || ''), String(b.role || 'editor')); store.audit(c.s.username, 'user.create', `${b.username} (${b.role})`, c.ip); c.send(200, { id: r.id, note: 'The new user sees the 2-step setup secret at first login.' }); });
   R('PATCH', '/api/users/:id', 'owner', async (c) => { const id = Number(c.p.id), b = await readJson(c.req, 2000), t = store.adminById(id); if (!t) throw new HttpErr(404, 'No such user');
@@ -167,11 +226,11 @@ function createServer(store, opts = {}) {
       if (limited('G' + c.ip, 600, 60000)) throw new HttpErr(429, 'Slow down');
       c.url = new URL(req.url, 'http://x'); if (req.url.length > 2000) throw new HttpErr(414, 'URL too long');
       let m = req.method; if (m === 'HEAD') m = 'GET';
-      if (m === 'OPTIONS' && ['/content.json', '/app/private.json', '/api/app/activate'].includes(c.url.pathname)) { res.writeHead(204, { ...SEC, 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '600' }); return res.end(); }
+      if (m === 'OPTIONS' && (['/content.json', '/app/private.json'].includes(c.url.pathname) || c.url.pathname.startsWith('/api/app/'))) { res.writeHead(204, { ...SEC, 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '600' }); return res.end(); }
       let route = null;
       for (const r of routes) { if (r[0] !== m) continue; const mm = r[1].exec(c.url.pathname); if (mm) { route = r; c.p = { ...mm.groups }; break; } }
       if (!route) { if (m === 'GET' && !c.url.pathname.startsWith('/api/')) return serveStatic(c); throw new HttpErr(404, 'Not found'); }
-      if (m !== 'GET' && c.url.pathname !== '/api/app/activate') { // CSRF layer 1 (the app sends no cookies, so the activate call is exempt): Origin must be our own host
+      if (m !== 'GET' && !c.url.pathname.startsWith('/api/app/')) { // CSRF layer 1 (the app sends no cookies, so the activate call is exempt): Origin must be our own host
         const o = req.headers.origin; if (o) { let h; try { h = new URL(o).host; } catch {} if (h !== req.headers.host) throw new HttpErr(403, 'Bad origin'); } else if (route[2]) throw new HttpErr(403, 'Origin required'); }
       const need = route[2];
       if (need) {

@@ -23,7 +23,11 @@ CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT
 CREATE TRIGGER IF NOT EXISTS versions_no_update BEFORE UPDATE ON versions BEGIN SELECT RAISE(ABORT,'versions are immutable'); END;
 CREATE TABLE IF NOT EXISTS members(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL COLLATE NOCASE, name TEXT, phone TEXT, note TEXT, status TEXT NOT NULL DEFAULT 'active' CHECK(status IN('active','disabled')), expires_at INTEGER, max_devices INTEGER NOT NULL DEFAULT 2, created_at INTEGER NOT NULL, last_seen INTEGER);
 CREATE TABLE IF NOT EXISTS member_devices(token_hash TEXT PRIMARY KEY, member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE, device TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER, ip TEXT);
+CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL COLLATE NOCASE, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', pass TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active' CHECK(status IN('active','blocked')), member_id INTEGER, max_devices INTEGER NOT NULL DEFAULT 3, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, last_login INTEGER);
+CREATE TABLE IF NOT EXISTS account_sessions(token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, device TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER, ip TEXT);
+CREATE TABLE IF NOT EXISTS account_codes(account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, purpose TEXT NOT NULL, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account_id,purpose));
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);`);
+  { const cols = db.prepare('PRAGMA table_info(members)').all().map((c) => c.name); if (!cols.includes('account_id')) db.exec('ALTER TABLE members ADD COLUMN account_id INTEGER'); if (!cols.includes('auto')) db.exec('ALTER TABLE members ADD COLUMN auto INTEGER NOT NULL DEFAULT 0'); }
   return db;
 }
 
@@ -119,7 +123,7 @@ function Store(file, { keyHex, baseUrl }) {
     createMember(o) { const v = S.memberClean(o || {}); let code; for (let i = 0; i < 10; i++) { code = S.memberCode(); if (!q('SELECT 1 FROM members WHERE code=?').get(code)) break; }
       const r = q('INSERT INTO members(code,name,phone,note,status,expires_at,max_devices,created_at) VALUES(?,?,?,?,?,?,?,?)').run(code, v.name, v.phone, v.note, v.status, v.expires_at, v.max_devices, now()); return S.memberById(Number(r.lastInsertRowid)); },
     memberById: (id) => q('SELECT * FROM members WHERE id=?').get(id),
-    listMembers: () => q('SELECT m.*, (SELECT count(*) FROM member_devices d WHERE d.member_id=m.id) AS devices FROM members m ORDER BY m.id DESC').all(),
+    listMembers: () => q('SELECT m.*, (SELECT count(*) FROM member_devices d WHERE d.member_id=m.id) AS devices, (SELECT email FROM accounts a WHERE a.id=m.account_id) AS claimed_by FROM members m WHERE m.auto=0 ORDER BY m.id DESC').all(),
     patchMember(id, o) { const cur = S.memberById(id); if (!cur) throw new C.VErr('No such member'); const v = S.memberClean(o || {}, cur);
       q('UPDATE members SET name=?,phone=?,note=?,status=?,expires_at=?,max_devices=? WHERE id=?').run(v.name, v.phone, v.note, v.status, v.expires_at, v.max_devices, id); if (v.status === 'disabled') q('DELETE FROM member_devices WHERE member_id=?').run(id); return S.memberById(id); },
     deleteMember: (id) => q('DELETE FROM members WHERE id=?').run(id).changes,
@@ -127,7 +131,7 @@ function Store(file, { keyHex, baseUrl }) {
     memberOk: (m) => !!m && m.status === 'active' && (!m.expires_at || m.expires_at > now()),
     activate(code, device, ip) {
       const bad = () => { const e = new C.VErr('ID not valid, disabled or expired / ID درست نہیں، بند ہے یا میعاد ختم ہو چکی ہے'); e.status = 403; return e; };
-      const m = q('SELECT * FROM members WHERE code=?').get(String(code || '').trim().toUpperCase()); if (!S.memberOk(m)) throw bad();
+      const m = q('SELECT * FROM members WHERE code=?').get(String(code || '').trim().toUpperCase()); if (!S.memberOk(m) || m.account_id) throw bad();
       return tx(() => { const mine = q('SELECT 1 FROM member_devices WHERE member_id=? AND device=?').get(m.id, device);
         if (!mine && q('SELECT count(*) c FROM member_devices WHERE member_id=?').get(m.id).c >= m.max_devices) { const e = new C.VErr('Device limit reached for this ID. Ask the khanqah to reset devices / اس ID کے لیے آلات کی حد پوری ہو گئی'); e.status = 409; throw e; }
         q('DELETE FROM member_devices WHERE member_id=? AND device=?').run(m.id, device);
@@ -136,6 +140,55 @@ function Store(file, { keyHex, baseUrl }) {
         q('UPDATE members SET last_seen=? WHERE id=?').run(now(), m.id); return { token, member: { id: m.id, code: m.code, name: m.name || '', expires_at: m.expires_at } }; }); },
     memberByToken(token) { if (!/^[a-f0-9]{64}$/.test(String(token || ''))) return null; const h = K.sha(token), d = q('SELECT member_id,last_seen FROM member_devices WHERE token_hash=?').get(h); if (!d) return null;
       const m = S.memberById(d.member_id); if (m && (!d.last_seen || now() - d.last_seen > 60000)) { q('UPDATE member_devices SET last_seen=? WHERE token_hash=?').run(now(), h); q('UPDATE members SET last_seen=? WHERE id=?').run(now(), m.id); } return m || null; },
+    // ---------- user accounts (email + password) ----------
+    accEmail(e) { e = String(e || '').trim().toLowerCase(); if (e.length > 120 || !/^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/.test(e)) throw new C.VErr('Enter a valid email address / درست ای میل لکھیں'); return e; },
+    accPw(p) { p = String(p || ''); if (p.length < 8) throw new C.VErr('Password: at least 8 characters / پاس ورڈ کم از کم 8 حروف'); if (p.length > 100) throw new C.VErr('Password too long'); return p; },
+    accTxt(v, max, l) { v = String(v == null ? '' : v).replace(/[\u0000-\u001F\u007F]/g, ' ').trim(); if (v.length > max) throw new C.VErr(`${l}: too long (max ${max})`); return v; },
+    accountById: (id) => q('SELECT * FROM accounts WHERE id=?').get(id),
+    accountByEmail: (e) => q('SELECT * FROM accounts WHERE email=?').get(String(e || '').trim().toLowerCase()),
+    createAccount(o) { const email = S.accEmail(o.email), pw = S.accPw(o.password); if (S.accountByEmail(email)) { const e = new C.VErr('This email is already registered / یہ ای میل پہلے سے رجسٹر ہے'); e.status = 409; throw e; }
+      const name = S.accTxt(o.name, 80, 'Name'); if (!name) throw new C.VErr('Enter your name / نام لکھیں'); const phone = S.accTxt(o.phone, 30, 'Phone');
+      const r = q('INSERT INTO accounts(email,name,phone,pass,verified,created_at) VALUES(?,?,?,?,?,?)').run(email, name, phone, K.hashPassword(pw), o.verified ? 1 : 0, now()); return S.accountById(Number(r.lastInsertRowid)); },
+    accSessions: (id) => q('SELECT count(*) c FROM account_sessions WHERE account_id=?').get(id).c,
+    accNewSession(acc, device, ip) { return tx(() => { const mine = q('SELECT 1 FROM account_sessions WHERE account_id=? AND device=?').get(acc.id, device);
+        if (!mine && S.accSessions(acc.id) >= acc.max_devices) { const e = new C.VErr('Device limit reached for this account. Sign out on another phone or ask the khanqah to reset devices / اس اکاؤنٹ کے آلات کی حد پوری ہو گئی'); e.status = 409; throw e; }
+        q('DELETE FROM account_sessions WHERE account_id=? AND device=?').run(acc.id, device); const token = require('node:crypto').randomBytes(32).toString('hex');
+        q('INSERT INTO account_sessions(token_hash,account_id,device,created_at,last_seen,ip) VALUES(?,?,?,?,?,?)').run(K.sha(token), acc.id, device, now(), now(), String(ip || '').slice(0, 64)); q('UPDATE accounts SET last_login=? WHERE id=?').run(now(), acc.id); return token; }); },
+    accLogin(email, password, device, ip) { const bad = () => { const e = new C.VErr('Wrong email or password / ای میل یا پاس ورڈ غلط ہے'); e.status = 401; return e; };
+      let acc = null; try { acc = S.accountByEmail(S.accEmail(email)); } catch {} const okpw = K.verifyPassword(String(password || '').slice(0, 100), acc ? acc.pass : K.DUMMY); if (!acc || !okpw) throw bad();
+      if (acc.status !== 'active') { const e = new C.VErr('This account is blocked. Contact the khanqah / یہ اکاؤنٹ بند ہے'); e.status = 403; throw e; }
+      if (!acc.verified) { const e = new C.VErr('Verify your email first / پہلے ای میل کی تصدیق کریں'); e.status = 403; e.need_verify = true; throw e; }
+      return { token: S.accNewSession(acc, device, ip), account: acc }; },
+    accountByToken(token) { if (!/^[a-f0-9]{64}$/.test(String(token || ''))) return null; const h = K.sha(token), d = q('SELECT account_id,last_seen FROM account_sessions WHERE token_hash=?').get(h); if (!d) return null;
+      const a = S.accountById(d.account_id); if (!a || a.status !== 'active') return null; if (!d.last_seen || now() - d.last_seen > 60000) q('UPDATE account_sessions SET last_seen=? WHERE token_hash=?').run(now(), h); return a; },
+    accLogout: (token) => q('DELETE FROM account_sessions WHERE token_hash=?').run(K.sha(String(token || ''))).changes,
+    resetAccountDevices: (id) => q('DELETE FROM account_sessions WHERE account_id=?').run(id).changes,
+    accountMember: (a) => (a && a.member_id ? S.memberById(a.member_id) : null),
+    accountPremium(a) { const m = S.accountMember(a); return !!m && S.memberOk(m) && m.account_id === a.id; },
+    // 6-digit codes (email verification, password reset)
+    makeCode(accId, purpose) { const code = String(require('node:crypto').randomInt(0, 1000000)).padStart(6, '0'); q('REPLACE INTO account_codes(account_id,purpose,code_hash,expires_at,tries) VALUES(?,?,?,?,0)').run(accId, purpose, K.sha(code + ':' + accId + ':' + purpose), now() + (purpose === 'verify' ? 24 * 3600000 : 15 * 60000)); return code; },
+    useCode(accId, purpose, code) { const r = q('SELECT * FROM account_codes WHERE account_id=? AND purpose=?').get(accId, purpose); const bad = () => { const e = new C.VErr('The code is wrong or expired / کوڈ غلط ہے یا میعاد ختم'); e.status = 400; return e; };
+      if (!r || r.expires_at < now() || r.tries >= 5) throw bad(); if (!K.safeEq(r.code_hash, K.sha(String(code || '').trim() + ':' + accId + ':' + purpose))) { q('UPDATE account_codes SET tries=tries+1 WHERE account_id=? AND purpose=?').run(accId, purpose); throw bad(); }
+      q('DELETE FROM account_codes WHERE account_id=? AND purpose=?').run(accId, purpose); return true; },
+    markVerified: (id) => q('UPDATE accounts SET verified=1 WHERE id=?').run(id).changes,
+    accSetPassword(id, pw, keepToken) { pw = S.accPw(pw); return tx(() => { q('UPDATE accounts SET pass=? WHERE id=?').run(K.hashPassword(pw), id); q('DELETE FROM account_sessions WHERE account_id=? AND token_hash<>?').run(id, keepToken ? K.sha(keepToken) : ''); }); },
+    // premium comes from a "member" row (so expiry, switch-off and signed links work as before). A premium code can be redeemed onto an account.
+    redeem(accId, code) { const bad = () => { const e = new C.VErr('This premium code is not valid, is already used, or has expired / کوڈ درست نہیں، استعمال ہو چکا ہے یا میعاد ختم'); e.status = 403; return e; };
+      const m = q('SELECT * FROM members WHERE code=?').get(String(code || '').trim().toUpperCase()); if (!m || m.auto || !S.memberOk(m) || (m.account_id && m.account_id !== accId)) throw bad();
+      return tx(() => { const a = S.accountById(accId); if (a.member_id && a.member_id !== m.id) { const old = S.memberById(a.member_id); if (old && old.auto) q('DELETE FROM members WHERE id=?').run(old.id); else if (old) q('UPDATE members SET account_id=NULL WHERE id=?').run(old.id); }
+        q('UPDATE members SET account_id=? WHERE id=?').run(accId, m.id); q('UPDATE accounts SET member_id=? WHERE id=?').run(m.id, accId); return S.memberById(m.id); }); },
+    setPremium(accId, o) { const a = S.accountById(accId); if (!a) throw new C.VErr('No such account'); const on = o.on === true || o.on === 'true';
+      return tx(() => { let m = S.accountMember(a);
+        if (!on) { if (m) { if (m.auto) S.patchMember(m.id, { status: 'disabled' }); else { q('UPDATE members SET account_id=NULL WHERE id=?').run(m.id); q('UPDATE accounts SET member_id=NULL WHERE id=?').run(accId); } } return S.accountById(accId); }
+        const f = { status: 'active', expires_at: o.until === undefined ? (m ? m.expires_at : null) : o.until, max_devices: a.max_devices };
+        if (m) S.patchMember(m.id, f); else { const nm = S.createMember({ name: a.name || a.email, note: 'account ' + a.email, ...f }); q('UPDATE members SET account_id=?, auto=1 WHERE id=?').run(accId, nm.id); q('UPDATE accounts SET member_id=? WHERE id=?').run(nm.id, accId); }
+        return S.accountById(accId); }); },
+    patchAccount(id, o) { const a = S.accountById(id); if (!a) throw new C.VErr('No such account'); const name = o.name !== undefined ? S.accTxt(o.name, 80, 'Name') : a.name, phone = o.phone !== undefined ? S.accTxt(o.phone, 30, 'Phone') : a.phone, note = o.note !== undefined ? S.accTxt(o.note, 300, 'Note') : a.note;
+      const md = o.max_devices !== undefined ? Number(o.max_devices) : a.max_devices; if (!Number.isInteger(md) || md < 1 || md > 10) throw new C.VErr('Devices: a whole number from 1 to 10'); const st = o.status !== undefined ? o.status : a.status; if (!['active', 'blocked'].includes(st)) throw new C.VErr('Status: active or blocked');
+      q('UPDATE accounts SET name=?,phone=?,note=?,max_devices=?,status=? WHERE id=?').run(name, phone, note, md, st, id); if (st === 'blocked') S.resetAccountDevices(id); return S.accountById(id); },
+    deleteAccount(id) { return tx(() => { const a = S.accountById(id); if (!a) return 0; if (a.member_id) { const m = S.memberById(a.member_id); if (m && m.auto) q('DELETE FROM members WHERE id=?').run(m.id); else if (m) q('UPDATE members SET account_id=NULL WHERE id=?').run(m.id); } return q('DELETE FROM accounts WHERE id=?').run(id).changes; }); },
+    listAccounts(search) { const rows = q('SELECT a.id,a.email,a.name,a.phone,a.verified,a.status,a.member_id,a.max_devices,a.note,a.created_at,a.last_login,(SELECT count(*) FROM account_sessions s WHERE s.account_id=a.id) AS devices FROM accounts a ORDER BY a.id DESC').all();
+      const t = String(search || '').trim().toLowerCase(); return rows.map((a) => { const m = S.accountMember(a); return { ...a, premium: !!(m && S.memberOk(m)), premium_until: m ? m.expires_at : null, code: m && !m.auto ? m.code : '' }; }).filter((a) => !t || [a.email, a.name, a.phone, a.code].join(' ').toLowerCase().includes(t)); },
     // ---------- media ----------
     addMedia(name, mime, buf, orig, by) { q('INSERT INTO media(name,mime,size,orig,data,uploaded_by,at) VALUES(?,?,?,?,?,?,?)').run(name, mime, buf.length, String(orig || '').slice(0, 100), buf, by, now()); },
     getMedia: (name) => q('SELECT name,mime,size,data FROM media WHERE name=?').get(name),

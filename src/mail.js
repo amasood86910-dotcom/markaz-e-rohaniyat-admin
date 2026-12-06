@@ -1,0 +1,39 @@
+'use strict';
+// Minimal SMTP sender (no packages). Set these secrets to turn email on:
+//   SMTP_HOST, SMTP_PORT (465 = SSL, 587 = STARTTLS), SMTP_USER, SMTP_PASS, SMTP_FROM (e.g. "Markaz <no-reply@markazerohaniyat.com>")
+// Without SMTP_HOST email is off: accounts are accepted without email verification and passwords are reset by the admin.
+const net = require('node:net'), tls = require('node:tls');
+const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64');
+const enc = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`);
+const clean = (s) => String(s).replace(/[\r\n]+/g, ' ').trim();
+
+function config(env = process.env) {
+  if (!env.SMTP_HOST) return null;
+  return { host: env.SMTP_HOST, port: Number(env.SMTP_PORT || 465), user: env.SMTP_USER || '', pass: env.SMTP_PASS || '', from: env.SMTP_FROM || env.SMTP_USER || '', insecure: env.SMTP_INSECURE === '1' };
+}
+
+function send(cfg, to, subject, text) {
+  return new Promise((ok, bad) => {
+    const addr = (/<([^>]+)>/.exec(cfg.from) || [null, cfg.from])[1];
+    if (!/^[^\s@<>]+@[^\s@<>]+$/.test(to) || !/^[^\s@<>]+@[^\s@<>]+$/.test(addr)) return bad(new Error('Bad email address'));
+    let sock, buf = '', waiter = null, done = false, upgraded = false;
+    const fail = (e) => { if (done) return; done = true; try { sock.destroy(); } catch {} bad(e instanceof Error ? e : new Error(String(e))); };
+    const timer = setTimeout(() => fail(new Error('Email server timed out')), 25000);
+    const hook = () => { sock.setEncoding('utf8'); sock.on('data', (d) => { buf += d; pump(); }); sock.on('error', fail); sock.on('close', () => { if (!done) fail(new Error('Email server closed the connection')); }); };
+    const pump = () => { if (!waiter) return; const lines = buf.split('\r\n'); // a reply is finished by a line "NNN text" (no dash)
+      for (let i = 0; i < lines.length - 1; i++) if (/^\d{3} /.test(lines[i]) || /^\d{3}$/.test(lines[i])) { const reply = lines.slice(0, i + 1); buf = lines.slice(i + 1).join('\r\n'); const w = waiter; waiter = null; w({ code: Number(reply[i].slice(0, 3)), text: reply.join('\n') }); return; } };
+    const read = () => new Promise((r) => { waiter = r; pump(); });
+    const cmd = async (line, expect) => { sock.write(line + '\r\n'); const r = await read(); if (expect && !expect.includes(r.code)) throw new Error('Email server said: ' + r.text.slice(0, 120)); return r; };
+    (async () => {
+      sock = cfg.port === 465 ? tls.connect({ host: cfg.host, port: 465, servername: cfg.host, rejectUnauthorized: !cfg.insecure }) : net.connect({ host: cfg.host, port: cfg.port });
+      hook(); let r = await read(); if (r.code !== 220) throw new Error('Email server said: ' + r.text.slice(0, 120));
+      r = await cmd('EHLO markaz.local', [250]);
+      if (cfg.port !== 465 && /STARTTLS/i.test(r.text)) { await cmd('STARTTLS', [220]); sock.removeAllListeners('data'); sock.removeAllListeners('close'); sock.removeAllListeners('error'); buf = ''; sock = tls.connect({ socket: sock, servername: cfg.host, rejectUnauthorized: !cfg.insecure }); hook(); upgraded = true; r = await cmd('EHLO markaz.local', [250]); }
+      if (cfg.user) { if (/AUTH[^\n]*PLAIN/i.test(r.text)) await cmd('AUTH PLAIN ' + b64('\0' + cfg.user + '\0' + cfg.pass), [235]); else { await cmd('AUTH LOGIN', [334]); await cmd(b64(cfg.user), [334]); await cmd(b64(cfg.pass), [235]); } }
+      await cmd('MAIL FROM:<' + addr + '>', [250]); await cmd('RCPT TO:<' + to + '>', [250, 251]); await cmd('DATA', [354]);
+      const msg = [`From: ${enc(clean(cfg.from)).replace(/^(.*)(<.*)$/, '$1$2')}`, `To: <${to}>`, `Subject: ${enc(clean(subject))}`, `Date: ${new Date().toUTCString()}`, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', (b64(text).match(/.{1,76}/g) || []).join('\r\n')].join('\r\n');
+      await cmd(msg + '\r\n.', [250]); sock.write('QUIT\r\n'); done = true; clearTimeout(timer); sock.end(); ok(true);
+    })().catch((e) => { clearTimeout(timer); fail(e); });
+  });
+}
+module.exports = { config, send };
