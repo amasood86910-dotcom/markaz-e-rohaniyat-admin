@@ -4,10 +4,11 @@
 // (fine for testing, but the host wipes that folder on publish).
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const CH = 1024 * 1024;
-const KINDS = { mp3: 'audio/mpeg', aac: 'audio/aac', m4a: 'audio/mp4', ogg: 'audio/ogg', wav: 'audio/wav', flac: 'audio/flac', mp4: 'video/mp4', webm: 'video/webm' };
+const KINDS = { mp3: 'audio/mpeg', aac: 'audio/aac', m4a: 'audio/mp4', ogg: 'audio/ogg', wav: 'audio/wav', flac: 'audio/flac', pdf: 'application/pdf', mp4: 'video/mp4', webm: 'video/webm' };
 // Decide the real type from the first bytes (the file name and the browser's claim are not trusted).
 function sniff(b) {
   if (b.length < 12) return null;
+  if (b.subarray(0, 5).toString('latin1') === '%PDF-') return 'pdf';
   if (b.subarray(0, 3).toString('latin1') === 'ID3') return 'mp3';
   if (b[0] === 0xFF && (b[1] & 0xE0) === 0xE0) return (b[1] & 0x06) === 0 ? 'aac' : 'mp3';
   if (b.subarray(4, 8).toString('latin1') === 'ftyp') return b.subarray(8, 12).toString('latin1') === 'M4A ' ? 'm4a' : 'mp4';
