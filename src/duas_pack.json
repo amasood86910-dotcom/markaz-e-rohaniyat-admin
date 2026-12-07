@@ -1,0 +1,44 @@
+{
+ "built": "2026-12-07",
+ "items": [
+  {
+   "title_ur": "جاگنے کی دعا (حصن المسلم ۱)",
+   "title_en": "Upon waking: praise for life after death (Hisn al-Muslim 1)",
+   "cat": "slp",
+   "kind": "sunnah",
+   "ar": "الْحَمْدُ لِلَّهِ الَّذِي أَحْيَانَا بَعْدَ مَا أَمَاتَنَا، وَإِلَيْهِ النُّشُورُ",
+   "src": "Sahih al-Bukhari 6324; Hisn al-Muslim no. 1 (Bukhari, Fathul-Bari 11/113; Muslim 4/2083)",
+   "link": "https://sunnah.com/hisn:1",
+   "rights": "Arabic supplication only; translation not copied. Checked against: sunnah.com/bukhari/80/21; sunnah.com/hisn (no. 1); islamqa.info answer 145543",
+   "eid": "hisn:1",
+   "hash": "0f27264885256c5d",
+   "imported": "2026-12-07"
+  },
+  {
+   "title_ur": "سونے سے پہلے کی دعا (حصن المسلم ۱۰۵)",
+   "title_en": "Before sleeping (Hisn al-Muslim 105)",
+   "cat": "slp",
+   "kind": "sunnah",
+   "ar": "بِاسْمِكَ اللَّهُمَّ أَمُوتُ وَأَحْيَا",
+   "src": "Sahih al-Bukhari 6324 (Hudhayfa ibn al-Yaman); Hisn al-Muslim no. 105",
+   "link": "https://sunnah.com/hisn:105",
+   "rights": "Arabic supplication only; translation not copied. Checked against: sunnah.com/hisn:105; pray.islamic.network; islamtics.com; islamqa.info answer 145543",
+   "eid": "hisn:105",
+   "hash": "b756923da2907c40",
+   "imported": "2026-12-07"
+  },
+  {
+   "title_ur": "جاگتے وقت: صحت اور روح لوٹانے پر شکر (حصن المسلم ۳)",
+   "title_en": "Upon waking: thanks for health and the return of the soul (Hisn al-Muslim 3)",
+   "cat": "slp",
+   "kind": "sunnah",
+   "ar": "الحمدُ للهِ الذي عافاني في جَسَدي وَرَدّ عَليّ روحي وَأَذِنَ لي بِذِكْرِه",
+   "src": "Hisn al-Muslim no. 3 (At-Tirmidhi 5/473; see Al-Albani, Sahih Tirmidhi 3/144)",
+   "link": "https://sunnah.com/hisn:3",
+   "rights": "Arabic supplication only; translation not copied. Checked against: portainer.sunnah.com/hisn (Arabic); HF M-AI-C/hisnulmuslim (English/translit. matches) — ONE full Arabic source: aalim to verify",
+   "eid": "hisn:3",
+   "hash": "6aa5ef7961267705",
+   "imported": "2026-12-07"
+  }
+ ]
+}

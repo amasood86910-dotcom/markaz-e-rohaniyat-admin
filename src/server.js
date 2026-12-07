@@ -4,8 +4,8 @@ const http = require('node:http'), fs = require('node:fs'), path = require('node
 const K = require('./cryptoutil'), C = require('./content'), F = require('./files');
 const PUB = path.join(__dirname, '..', 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
-const ROLE = { editor: 1, publisher: 2, owner: 3 };
-const SEC = {
+const RL = require('./roles');
+const SEC0 = {
   'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cache-Control': 'no-store',
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -16,14 +16,21 @@ function createServer(store, opts = {}) {
   const files = opts.files || null, MAXF = (Number(opts.maxUploadMb) || 60) * 1048576, MAXTOTAL = (Number(opts.maxTotalMb) || 800) * 1048576;
   const trustProxy = !!opts.trustProxy, secure = opts.secure !== false;
   const cookieName = secure ? '__Host-sid' : 'sid';
+  const SEC = secure ? { ...SEC0, 'Strict-Transport-Security': 'max-age=15552000' } : SEC0; // browsers then refuse plain http for 6 months
   const hits = new Map(); // ip-based rate limits (in memory)
   const limited = (key, max, winMs) => { const n = Date.now(); let h = hits.get(key); if (!h || h.reset < n) { h = { c: 0, reset: n + winMs }; hits.set(key, h); } h.c++; if (hits.size > 5000) for (const [k, v] of hits) if (v.reset < n) hits.delete(k); return h.c > max; };
   const ipOf = (req) => { if (trustProxy) { const x = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(); if (x) return x.slice(0, 64); } return req.socket.remoteAddress || ''; };
   // Behind the host's TLS proxy: refuse only when the proxy says the browser used plain http. Internal health checks carry no header and must pass.
   const isHttps = (req) => !secure || (trustProxy ? req.headers['x-forwarded-proto'] !== 'http' : !!req.socket.encrypted);
 
-  const send = (res, status, body, headers = {}) => { const isObj = typeof body === 'object' && !Buffer.isBuffer(body); const data = isObj ? JSON.stringify(body) : body;
-    res.writeHead(status, { ...SEC, ...(isObj ? { 'Content-Type': 'application/json; charset=utf-8' } : {}), ...headers }); res.end(data); };
+  // responses: gzip for text-like bodies (cached, so a big file is compressed once), and 304 when the browser already has the same ETag
+  const zlib = require('node:zlib'), gzCache = new Map(); const COMPRESSIBLE = /^(text\/|application\/(json|javascript)|image\/svg)/;
+  const send = (res, status, body, headers = {}, req = null) => { const isObj = typeof body === 'object' && !Buffer.isBuffer(body); let data = isObj ? JSON.stringify(body) : body;
+    const h = { ...SEC, ...(isObj ? { 'Content-Type': 'application/json; charset=utf-8' } : {}), ...headers };
+    if (req && status === 200 && h.ETag && req.headers['if-none-match'] === h.ETag) { delete h['Content-Type']; res.writeHead(304, h); return res.end(); }
+    if (req && status === 200 && !h['Content-Encoding'] && COMPRESSIBLE.test(h['Content-Type'] || '') && Buffer.byteLength(data) > 1024) { h.Vary = 'Accept-Encoding';
+      if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) { const key = (h.ETag || '') + '|' + (h['Content-Type'] || '') + '|' + Buffer.byteLength(data); let z = h.ETag ? gzCache.get(key) : null; if (!z) { z = zlib.gzipSync(Buffer.isBuffer(data) ? data : Buffer.from(data), { level: 6 }); if (h.ETag) { gzCache.set(key, z); if (gzCache.size > 40) gzCache.delete(gzCache.keys().next().value); } } data = z; h['Content-Encoding'] = 'gzip'; } }
+    res.writeHead(status, h); res.end(data); };
   const readBody = (req, max) => new Promise((ok, bad) => { const ch = []; let n = 0; let over = false; req.on('data', (d) => { n += d.length; if (over) return; if (n > max) { over = true; ch.length = 0; bad(new HttpErr(413, 'Request too large')); } else ch.push(d); }); req.on('end', () => ok(Buffer.concat(ch))); req.on('error', bad); });
   const readJson = async (req, max = 1.5e6) => { if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) throw new HttpErr(415, 'JSON required'); const b = await readBody(req, max); try { const v = JSON.parse(b.toString('utf8') || '{}'); if (v === null || typeof v !== 'object') throw 0; return v; } catch { throw new HttpErr(400, 'Invalid JSON'); } };
   const cookies = (req) => Object.fromEntries(String(req.headers.cookie || '').split(';').map((s) => s.trim().split('=')).filter((x) => x[0]).map(([k, ...v]) => [k, v.join('=')]));
@@ -55,7 +62,11 @@ function createServer(store, opts = {}) {
     c.send(200, { member: { code: m.code, name: m.name || '', expires_at: m.expires_at }, sections: JSON.parse(MB.sign(store.signKey, JSON.stringify(sp.priv), m.id)) }, H); });
   // ---------- user accounts for the app (email + password) ----------
   const mailer = require('./mail'); const mailCfg = mailer.config(process.env);
-  const sendMail = opts.sendMail || (mailCfg ? (to, sub, txt) => mailer.send(mailCfg, to, sub, txt) : null);
+  const TPL = require('./mailtpl'); const delays = opts.mailRetryDelays || [1500, 4000];
+  const transport = opts.sendMail || (mailCfg ? (to, sub, txt, html) => mailer.sendRetry(mailCfg, to, sub, txt, html, { delays }).then((r) => { transport.last = r; return true; }) : null);
+  const maskE = (e) => String(e || '').replace(/^(.).*(@.*)$/, '$1***$2');
+  // one place for every email: the result is true ONLY when the mail server accepted the message; every attempt outcome is written to the email log
+  const sendMail = transport ? async (to, purpose, m) => { transport.last = null; try { const r = opts.sendMail ? await opts.sendMail(to, m.subject, m.text, m.html) : await transport(to, m.subject, m.text, m.html); store.db.prepare('INSERT INTO email_log(at,to_mask,purpose,ok,error,attempts) VALUES(?,?,?,1,NULL,?)').run(Date.now(), maskE(to), purpose, (transport.last && transport.last.attempts) || 1); return true; } catch (e) { try { store.db.prepare('INSERT INTO email_log(at,to_mask,purpose,ok,error,attempts) VALUES(?,?,?,0,?,?)').run(Date.now(), maskE(to), purpose, String(e.message).slice(0, 200), e.attempts || 1); } catch {} throw e; } } : null;
   const APPH = { ...CORSH, 'Cache-Control': 'no-store' }; const A = (c, code, body) => c.send(code, body, APPH);
   const devId = (b) => { const d = String(b.device || ''); if (!/^[A-Za-z0-9_-]{8,64}$/.test(d)) throw new HttpErr(400, 'Bad device id'); return d; };
   const fails = new Map(); // wrong-password counter: only failures count, a success clears it
@@ -65,11 +76,10 @@ function createServer(store, opts = {}) {
   const mask = (e) => String(e || '').replace(/^(.).*(@.*)$/, '$1***$2');
   const accView = (a) => { const m = store.accountMember(a), prem = store.accountPremium(a); return { name: a.name, email: a.email, phone: a.phone, premium: prem, expires_at: prem && m ? m.expires_at : null, code: prem && m && !m.auto ? m.code : '', created_at: a.created_at }; };
   const needAcc = (c) => { const a = store.accountByToken(bearer(c)); if (!a) throw new HttpErr(401, 'Sign in again / دوبارہ لاگ ان کریں'); return a; };
-  const mailCode = async (a, purpose) => { const code = store.makeCode(a.id, purpose); const ur = purpose === 'verify' ? 'ای میل کی تصدیق' : 'پاس ورڈ بدلنے'; const en = purpose === 'verify' ? 'Email verification' : 'Password reset';
-    await sendMail(a.email, `${en} code: ${code}`, `السلام علیکم ${a.name},\n\n${ur} کا کوڈ: ${code}\n${en} code: ${code}\n\n${purpose === 'verify' ? 'This code is valid for 24 hours.' : 'This code is valid for 15 minutes.'}\nIf you did not ask for this, ignore this email.\n\nالمصطفیٰ مرکزِ روحانیت`); };
+  const mailCode = async (a, purpose) => { const code = store.makeCode(a.id, purpose); await sendMail(a.email, purpose, TPL.codeEmail({ purpose, name: a.name, code })); };
   R('GET', '/api/app/info', null, (c) => A(c, 200, { email_verification: !!sendMail }));
   R('POST', '/api/app/register', null, async (c) => { slow(c, 'RG' + c.ip, 10, 3600000); const b = await readJson(c.req, 2000); const device = devId(b);
-    const a = store.createAccount({ name: b.name, email: b.email, phone: b.phone, password: b.password, verified: !sendMail }); store.audit('app', 'account.register', mask(a.email), c.ip);
+    const a = store.createAccount({ name: b.name, email: b.email, phone: b.phone, password: b.password, verified: !sendMail }); store.audit('app', 'account.register', mask(a.email), c.ip); { const nt = opts.notifyEmail !== undefined ? opts.notifyEmail : process.env.ADMIN_NOTIFY_EMAIL; if (sendMail && nt && /^[^\s@<>]+@[^\s@<>]+$/.test(nt)) sendMail(nt, 'admin-notify', TPL.newAccountEmail({ name: a.name, email: a.email })).catch((e) => store.audit('app', 'admin.notify.fail', String(e.message).slice(0, 100), c.ip)); }
     if (!sendMail) return A(c, 200, { token: store.accNewSession(a, device, c.ip), account: accView(a) });
     let sent = true; try { await mailCode(a, 'verify'); } catch (e) { sent = false; store.audit('app', 'account.mail.fail', e.message.slice(0, 120), c.ip); } A(c, 200, { need_verify: true, mail_sent: sent }); });
   R('POST', '/api/app/verify', null, async (c) => { const b = await readJson(c.req, 1000); const device = devId(b); slow(c, 'VF' + c.ip, 20, 3600000); const a = store.accountByEmail(b.email);
@@ -130,11 +140,27 @@ function createServer(store, opts = {}) {
     if (!store.useTotp(a, String(b.code || '').replace(/\s/g, ''))) { store.pendingTry(b.pending); const nowLocked = store.failed(a); store.audit(a.username, nowLocked ? 'totp.locked' : 'totp.fail', '', c.ip); throw new HttpErr(401, 'Wrong code'); }
     store.dropPending(b.pending); store.cleared(a);
     const s = store.newSession(a.id, c.ip, c.req.headers['user-agent']); store.audit(a.username, 'login.ok', '', c.ip);
-    c.send(200, { user: { username: a.username, role: a.role }, csrf: s.csrf }, { 'Set-Cookie': setCookie(s.token, 43200) });
+    c.send(200, { user: { username: a.username, role: a.role, perms: RL.perms(a.role) }, csrf: s.csrf }, { 'Set-Cookie': setCookie(s.token, 43200) });
   });
 
   // ---------- session ----------
-  R('GET', '/api/me', 'auth', (c) => c.send(200, { user: { username: c.s.username, role: c.s.role }, csrf: c.s.csrf }));
+
+  R('GET', '/api/email-log', 'owner', (c) => { const db = store.db; c.send(200, { on: !!sendMail, notify: !!(opts.notifyEmail !== undefined ? opts.notifyEmail : process.env.ADMIN_NOTIFY_EMAIL), rows: db.prepare('SELECT id,at,to_mask,purpose,ok,error,attempts FROM email_log ORDER BY id DESC LIMIT 200').all(), totals: db.prepare('SELECT count(*) n, sum(ok=1) ok, sum(ok=0) failed, sum(attempts>1) retried FROM email_log').get() }); });
+  R('GET', '/api/roles', 'editor', (c) => c.send(200, { roles: Object.entries(RL.ROLES).map(([id, r]) => ({ id, label: r.label, info: r.info, perms: r.perms })), perms: RL.P }));
+  R('GET', '/api/dashboard', 'editor', (c) => {
+    const db = store.db, one = (sql, ...a) => db.prepare(sql).get(...a), D = 864e5, now = Date.now();
+    const draft = store.getDraft(), pubRow = store.published(); let prev = {}; try { prev = store.preview(); } catch {} const pub = pubRow ? JSON.parse(pubRow.output_json) : null;
+    const sections = Object.keys(draft).filter((k) => k !== 'protect' && !k.startsWith('_')).map((k) => { const d = draft[k], p = pub ? pub[k] : undefined; const n = (v) => Array.isArray(v) ? v.length : (v && typeof v === 'object' ? Object.keys(v).length : (v ? 1 : 0)); return { k, draft: n(d), published: n(p), changed: pub ? JSON.stringify(prev[k]) !== JSON.stringify(p) : JSON.stringify(prev[k]) !== JSON.stringify(C.clean(k, C.DEFAULTS[k])) }; });
+    const lists = sections.filter((x) => Array.isArray(draft[x.k]));
+    let books = 0; try { books = (draft.library || []).length; } catch {}
+    const cats = ['library_categories', 'media_categories', 'dua_categories', 'ibadat_groups', 'hamd_groups', 'naat_groups', 'seerat_groups', 'rabbana_groups', 'qasas_groups', 'fatawa_groups', 'tabeer_groups', 'ijazat_groups', 'articles_groups'].reduce((a, k) => a + (Array.isArray(draft[k]) ? draft[k].length : 0), 0);
+    const acc = { total: one('SELECT count(*) c FROM accounts').c, verified: one('SELECT count(*) c FROM accounts WHERE verified=1').c, blocked: one("SELECT count(*) c FROM accounts WHERE status='blocked'").c, active30: one('SELECT count(*) c FROM accounts WHERE last_login>?', now - 30 * D).c, new7: one('SELECT count(*) c FROM accounts WHERE created_at>?', now - 7 * D).c };
+    acc.premium = store.listAccounts('').filter((a) => a.premium).length;
+    let email = { sent: 0, failed: 0, last: null }; try { email = { sent: one('SELECT count(*) c FROM email_log WHERE ok=1').c, failed: one('SELECT count(*) c FROM email_log WHERE ok=0').c, last: one('SELECT at,ok,error FROM email_log ORDER BY id DESC LIMIT 1') || null }; } catch {}
+    const health = { database: 'ok', integrity: one('PRAGMA quick_check').quick_check, foreign_keys: db.prepare('PRAGMA foreign_key_check').all().length === 0, audit_chain: store.auditVerify ? store.auditVerify() : null, email_on: !!sendMail, backup: opts.backup && opts.backup.enabled ? 'on' : 'off', node: process.version, uptime_s: Math.round(process.uptime()), rss_mb: Math.round(process.memoryUsage().rss / 1048576) };
+    c.send(200, { admins: one('SELECT count(*) c, sum(disabled=0) a FROM admins'), accounts: acc, content: { sections: sections.length, lists: lists.length, published_items: lists.reduce((a, x) => a + x.published, 0), draft_items: lists.reduce((a, x) => a + x.draft, 0), pending: sections.filter((x) => x.changed).map((x) => x.k), books, categories: cats, version: pubRow ? pubRow.id : null }, recent_activity: store.auditList(8, 0), recent_updates: db.prepare('SELECT section,updated_by,updated_at FROM drafts ORDER BY updated_at DESC LIMIT 8').all(), email, health });
+  });
+  R('GET', '/api/me', 'auth', (c) => c.send(200, { user: { username: c.s.username, role: c.s.role, perms: RL.perms(c.s.role) }, csrf: c.s.csrf }));
   R('POST', '/api/logout', 'auth', (c) => { store.dropSession(c.token); store.audit(c.s.username, 'logout', '', c.ip); c.send(200, { ok: true }, { 'Set-Cookie': setCookie('', 0) }); });
   R('POST', '/api/me/password', 'auth', async (c) => { if (limited('P' + c.s.admin_id, 10, 3600000)) throw new HttpErr(429, 'Too many attempts');
     const b = await readJson(c.req, 2000); const a = store.adminById(c.s.admin_id);
@@ -144,7 +170,10 @@ function createServer(store, opts = {}) {
 
   // ---------- content ----------
   R('GET', '/api/draft', 'editor', (c) => c.send(200, { draft: store.getDraft(), meta: store.draftMeta(), status: store.status() }));
-  R('PUT', '/api/draft/:section', 'editor', async (c) => { if (!C.NAMES.includes(c.p.section)) throw new HttpErr(404, 'Unknown section'); if (c.p.section === 'protect' && c.s.role !== 'owner') throw new HttpErr(403, 'Only an owner can change security settings');
+  R('POST', '/api/fatawa/import', 'editor', async (c) => { const FI = require('./fatawa_import'); const d = store.getDraft(); const m = FI.merge(d.fatawa || []); const g = d.fatawa_groups || []; const ids = new Set(g.map((x) => x.id)); const g2 = g.concat(m.groups.filter((x) => !ids.has(x.id)));
+    store.putSection('fatawa', m.items, c.s.username); store.putSection('fatawa_groups', g2, c.s.username); store.audit(c.s.username, 'fatawa.import', `added ${m.added}, updated ${m.updated}, duplicates skipped ${m.skipped - m.updated}, total ${m.items.length}`, c.ip); c.send(200, { added: m.added, updated: m.updated, skipped: m.skipped, total: m.items.length, status: store.status() }); });
+  R('POST', '/api/duas/import', 'editor', async (c) => { const DI = require('./duas_import'); const m = DI.merge(store.getDraft().duas || []); store.putSection('duas', m.items, c.s.username); store.audit(c.s.username, 'duas.import', `added ${m.added}, duplicates skipped ${m.skipped}, total ${m.items.length}`, c.ip); c.send(200, { added: m.added, skipped: m.skipped, total: m.items.length, status: store.status() }); });
+  R('PUT', '/api/draft/:section', 'editor', async (c) => { if (!C.NAMES.includes(c.p.section)) throw new HttpErr(404, 'Unknown section'); if (c.p.section === 'protect' && !RL.can(c.s.role, 'premium')) throw new HttpErr(403, 'Your role cannot change the Premium / security settings');
     const b = await readJson(c.req, 4e6); const v = store.putSection(c.p.section, b.value, c.s.username); store.audit(c.s.username, 'draft.save', c.p.section, c.ip); c.send(200, { value: v, status: store.status() }); });
   R('GET', '/api/preview', 'editor', (c) => { try { c.send(200, store.preview()); } catch (e) { throw new HttpErr(400, e.message); } });
   R('POST', '/api/publish', 'publisher', async (c) => { const b = await readJson(c.req, 5000); let id; try { id = store.publish(c.s.username, b.note); } catch (e) { throw new HttpErr(400, 'Cannot publish: ' + e.message); }
@@ -171,6 +200,11 @@ function createServer(store, opts = {}) {
 
   // ---------- audio / video files ----------
   R('GET', '/api/files', 'editor', async (c) => { if (!files) return c.send(200, { enabled: false, files: [] }); c.send(200, { enabled: true, kind: files.kind, maxMb: MAXF / 1048576, totalMb: Math.round((await files.total()) / 1048576), capMb: MAXTOTAL / 1048576, files: (await files.list()).filter((x) => (c.url.searchParams.get('kind') === 'pdf') === (x.ext === 'pdf')).map((x) => ({ ...x, url: `/f/${x.id}.${x.ext}`, mime: F.KINDS[x.ext] })) }); });
+  const AI = require('./aiextract'); const aiFetch = opts.aiFetch || fetch, aiEnv = opts.aiEnv || process.env;
+  R('GET', '/api/ai/status', 'editor', (c) => c.send(200, AI.status(aiEnv)));
+  R('POST', '/api/ai/extract', 'editor', async (c) => { if (limited('A' + c.s.admin_id, 60, 3600000)) throw new HttpErr(429, 'Too many AI requests. Try again later.');
+    const buf = await readBody(c.req, 26.5e6); let r; try { r = await AI.extract(buf, { env: aiEnv, fetchImpl: aiFetch, lang: String(c.url.searchParams.get('lang') || '') }); } catch (e) { if (e.status) throw new HttpErr(e.status, e.message); throw new HttpErr(502, 'AI request failed: ' + String(e.message).slice(0, 120)); }
+    store.audit(c.s.username || 'admin', 'ai.extract', r.kind + ' · ' + r.text.length + ' chars', c.ip); c.send(200, r); });
   R('POST', '/api/files', 'editor', async (c) => { if (!files) throw new HttpErr(400, 'File storage is not available'); if (limited('U' + c.s.admin_id, 400, 3600000)) throw new HttpErr(429, 'Too many uploads. Try again later.');
     const len = Number(c.req.headers['content-length'] || 0); if (len > MAXF) { throw new HttpErr(413, `File too large (max ${MAXF / 1048576} MB). Use a YouTube / Drive link for bigger videos.`); }
     const buf = await readBody(c.req, MAXF); const ext = F.sniff(buf); const wantPdf = c.url.searchParams.get('want') === 'pdf'; if (wantPdf ? ext !== 'pdf' : (!ext || ext === 'pdf')) throw new HttpErr(400, wantPdf ? 'Only real PDF files are accepted here' : 'Only real MP3, AAC, M4A, OGG, WAV, FLAC, MP4 or WebM files are accepted');
@@ -198,11 +232,14 @@ function createServer(store, opts = {}) {
   R('DELETE', '/api/members/:id', 'owner', (c) => { const t = mem(c); store.deleteMember(t.id); store.audit(c.s.username, 'member.delete', t.code, c.ip); c.send(200, { ok: true }); });
   // ---------- admin: user accounts ----------
   const acct = (c) => { const a = store.accountById(Number(c.p.id)); if (!a) throw new HttpErr(404, 'No such account'); return a; };
+  R('POST', '/api/accounts/test-mail', 'owner', async (c) => { const b = await readJson(c.req, 500); if (!sendMail) throw new HttpErr(400, 'Email is OFF: SMTP_HOST secret is not set in this app (Preview and Publish have separate secrets)'); if (limited('TM' + c.s.username, 5, 600000)) throw new HttpErr(429, 'Wait a few minutes');
+    const to = String(b.to || '').trim(); try { await sendMail(to, 'test', TPL.testEmail()); store.audit(c.s.username, 'account.mail.test', 'accepted by mail server', c.ip); c.send(200, { ok: true, note: 'The mail server accepted the message. If it does not arrive, check spam, and the address.' }); } catch (e) { store.audit(c.s.username, 'account.mail.test', 'fail: ' + String(e.message).slice(0, 150), c.ip); c.send(200, { ok: false, error: String(e.message).slice(0, 300) }); } });
   R('GET', '/api/accounts', 'owner', (c) => c.send(200, { accounts: store.listAccounts(c.url.searchParams.get('q')), email_on: !!sendMail, members_on: true }));
   R('PATCH', '/api/accounts/:id', 'owner', async (c) => { const a = acct(c); const b = await readJson(c.req, 3000); const r = store.patchAccount(a.id, b); store.audit(c.s.username, 'account.update', `${a.email} ${JSON.stringify(b).slice(0, 150)}`, c.ip); c.send(200, { ok: true, status: r.status }); });
   R('POST', '/api/accounts/:id/premium', 'owner', async (c) => { const a = acct(c); const b = await readJson(c.req, 500); let until = b.until === undefined ? undefined : (b.until || null);
     if (typeof until === 'string') { if (!/^\d{4}-\d{2}-\d{2}$/.test(until)) throw new HttpErr(400, 'Expiry: use YYYY-MM-DD'); until = Date.parse(until + 'T23:59:59Z'); if (!Number.isFinite(until)) throw new HttpErr(400, 'Expiry: not a valid date'); }
     store.setPremium(a.id, { on: b.on === true, until }); store.audit(c.s.username, b.on === true ? 'account.premium.on' : 'account.premium.off', `${a.email} until=${until || 'none'}`, c.ip); c.send(200, { ok: true }); });
+  R('POST', '/api/accounts/:id/verify', 'owner', (c) => { const a = acct(c); store.markVerified(a.id); store.audit(c.s.username, 'account.verify.admin', a.email, c.ip); c.send(200, { ok: true }); });
   R('POST', '/api/accounts/:id/reset-devices', 'owner', (c) => { const a = acct(c); store.resetAccountDevices(a.id); store.audit(c.s.username, 'account.devices.reset', a.email, c.ip); c.send(200, { ok: true }); });
   R('POST', '/api/accounts/:id/password', 'owner', async (c) => { const a = acct(c); const b = await readJson(c.req, 500); const pw = b.password ? String(b.password) : require('node:crypto').randomBytes(6).toString('base64url');
     store.accSetPassword(a.id, pw); store.markVerified(a.id); store.audit(c.s.username, 'account.password.admin', a.email, c.ip); c.send(200, { ok: true, password: pw }); });
@@ -210,17 +247,17 @@ function createServer(store, opts = {}) {
   R('GET', '/api/users', 'owner', (c) => c.send(200, { users: store.listAdmins() }));
   R('POST', '/api/users', 'owner', async (c) => { const b = await readJson(c.req, 4000); const r = store.createAdmin(String(b.username || ''), String(b.password || ''), String(b.role || 'editor')); store.audit(c.s.username, 'user.create', `${b.username} (${b.role})`, c.ip); c.send(200, { id: r.id, note: 'The new user sees the 2-step setup secret at first login.' }); });
   R('PATCH', '/api/users/:id', 'owner', async (c) => { const id = Number(c.p.id), b = await readJson(c.req, 2000), t = store.adminById(id); if (!t) throw new HttpErr(404, 'No such user');
-    const wasOwner = t.role === 'owner' && !t.disabled; const losing = (b.role && b.role !== 'owner') || b.disabled === true;
-    if (wasOwner && losing && store.activeOwners() <= 1) throw new HttpErr(409, 'You cannot remove the last active owner');
+    const wasOwner = t.role === 'super_admin' && !t.disabled; const losing = (b.role && RL.norm(b.role) !== 'super_admin') || b.disabled === true;
+    if (wasOwner && losing && store.activeOwners() <= 1) throw new HttpErr(409, 'You cannot remove the last active Super Admin');
     store.patchAdmin(id, { role: b.role, disabled: b.disabled }); store.audit(c.s.username, 'user.update', `${t.username} ${JSON.stringify({ role: b.role, disabled: b.disabled })}`, c.ip); c.send(200, { ok: true }); });
   R('POST', '/api/users/:id/reset-2fa', 'owner', (c) => { const t = store.adminById(Number(c.p.id)); if (!t) throw new HttpErr(404, 'No such user'); store.resetTotp(t.id); store.audit(c.s.username, 'user.reset2fa', t.username, c.ip); c.send(200, { ok: true }); });
   R('POST', '/api/users/:id/reset-password', 'owner', async (c) => { const t = store.adminById(Number(c.p.id)); if (!t) throw new HttpErr(404, 'No such user'); const b = await readJson(c.req, 2000); store.setPassword(t.id, String(b.password || '')); store.cleared(t); store.audit(c.s.username, 'user.resetpw', t.username, c.ip); c.send(200, { ok: true }); });
   R('GET', '/api/audit', 'owner', (c) => c.send(200, { rows: store.auditList(Number(c.url.searchParams.get('limit')) || 100, Number(c.url.searchParams.get('offset')) || 0), verify: store.auditVerify() }));
 
-  const serveStatic = (c) => { let p = c.url.pathname === '/' ? '/index.html' : c.url.pathname; const f = path.normalize(path.join(PUB, p)); if (!f.startsWith(PUB + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) throw new HttpErr(404, 'Not found'); c.send(200, fs.readFileSync(f), { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache' }); };
+  const serveStatic = (c) => { let p = c.url.pathname === '/' ? '/index.html' : c.url.pathname; const f = path.normalize(path.join(PUB, p)); if (!f.startsWith(PUB + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) throw new HttpErr(404, 'Not found'); const st = fs.statSync(f); c.send(200, fs.readFileSync(f), { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"` }); };
 
   const handler = async (req, res) => {
-    const c = { req, res, ip: ipOf(req), send: (s, b, h) => send(res, s, b, h), p: {} };
+    const c = { req, res, ip: ipOf(req), send: (s, b, h) => send(res, s, b, h, req), p: {} };
     try {
       if (!isHttps(req)) { res.writeHead(426, SEC); return res.end('HTTPS required'); }
       if (limited('G' + c.ip, 600, 60000)) throw new HttpErr(429, 'Slow down');
@@ -236,7 +273,7 @@ function createServer(store, opts = {}) {
       if (need) {
         c.token = cookies(req)[cookieName]; c.s = store.getSession(c.token); if (!c.s) throw new HttpErr(401, 'Please sign in');
         if (m !== 'GET' && !K.safeEq(req.headers['x-csrf-token'] || '', c.s.csrf)) throw new HttpErr(403, 'Bad CSRF token'); // layer 2
-        if (need !== 'auth' && ROLE[c.s.role] < ROLE[need]) throw new HttpErr(403, 'Your role cannot do this');
+        if (need !== 'auth' && !RL.can(c.s.role, RL.need(need, m, c.url.pathname))) throw new HttpErr(403, 'Your role cannot do this');
       }
       await route[3](c);
     } catch (e) {

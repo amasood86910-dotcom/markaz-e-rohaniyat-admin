@@ -1,0 +1,10 @@
+'use strict';
+const assert = require('node:assert'); const DI = require('../src/duas_import'); const C = require('../src/content');
+let pass = 0; const t = (n, f) => { try { f(); pass++; console.log('  ok  ' + n); } catch (e) { console.log('FAIL  ' + n + ' :: ' + e.message); process.exitCode = 1; } };
+const pack = DI.loadPack();
+t('pack records pass the validator', () => { const v = C.clean('duas', pack.items); assert.strictEqual(v.length, pack.items.length); });
+t('no Rabbana record in the general library pack', () => { for (const i of pack.items) assert(!/rabbana|rabbanā|ربنا|رَبَّنَا/i.test(i.title_en + i.title_ur + (i.ar || '')), i.eid); });
+t('import twice: second run adds nothing', () => { const a = DI.merge([]); const b = DI.merge(a.items); assert.strictEqual(a.added, pack.items.length); assert.strictEqual(b.added, 0); assert.strictEqual(b.skipped, pack.items.length); });
+t('Arabic without Quran ref and without source is refused', () => { assert.throws(() => C.clean('duas', [{ title_en: 'x', cat: 'day', ar: 'نص' }]), /needs its source/); });
+t('existing admin duas are never overwritten', () => { const mine = [{ title_en: 'Mine', cat: 'day', ar: 'x', src: 'y', eid: 'hisn:105' }]; const r = DI.merge(mine); assert.strictEqual(r.items[0].title_en, 'Mine'); assert(r.skipped >= 1); });
+console.log(`\n${pass} passed`);

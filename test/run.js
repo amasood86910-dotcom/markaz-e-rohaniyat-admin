@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict'), crypto = require('node:crypto');
-const { Store } = require('../src/db'), { createServer } = require('../src/server'), K = require('../src/cryptoutil');
+const C = require('../src/content'), { Store } = require('../src/db'), { createServer } = require('../src/server'), K = require('../src/cryptoutil');
 let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++; console.log('  ok  ' + name); } catch (e) { fail++; console.log('FAIL  ' + name + '\n      ' + (e.stack || e).split('\n').slice(0, 3).join('\n      ')); } };
 
 (async () => {
@@ -22,7 +22,7 @@ let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++
   console.log('\nAuthentication');
   await t('API requires sign-in', async () => { const c = client(); assert.equal((await c.req('GET', '/api/draft')).status, 401); assert.equal((await c.req('GET', '/api/users')).status, 401); });
   await t('wrong password and unknown user give the same generic error', async () => { const c = client(); const a = await c.req('POST', '/api/login', { username: 'boss', password: 'nope' }), b = await c.req('POST', '/api/login', { username: 'nobody', password: 'nope' }); assert.equal(a.status, 401); assert.equal(a.json.error, b.json.error); });
-  await t('first login shows 2-step setup secret; correct code signs in', async () => { const c = client(); const a = await c.req('POST', '/api/login', { username: 'boss', password: PW }); assert.equal(a.json.setup, true); assert.match(a.json.secret, /^[A-Z2-7]{32}$/); const b = await c.req('POST', '/api/login/totp', { pending: a.json.pending, code: nextCode('boss') }); assert.equal(b.status, 200); assert.match(c.cookie, /^sid=/); assert.equal((await c.req('GET', '/api/me')).json.user.role, 'owner'); });
+  await t('first login shows 2-step setup secret; correct code signs in', async () => { const c = client(); const a = await c.req('POST', '/api/login', { username: 'boss', password: PW }); assert.equal(a.json.setup, true); assert.match(a.json.secret, /^[A-Z2-7]{32}$/); const b = await c.req('POST', '/api/login/totp', { pending: a.json.pending, code: nextCode('boss') }); assert.equal(b.status, 200); assert.match(c.cookie, /^sid=/); assert.equal((await c.req('GET', '/api/me')).json.user.role, 'super_admin'); });
   await t('second login does NOT reveal the secret again', async () => { const c = client(); const a = await c.req('POST', '/api/login', { username: 'boss', password: PW }); assert.equal(a.json.setup, false); assert.equal(a.json.secret, undefined); });
   await t('password alone gives no session', async () => { const c = client(); await c.req('POST', '/api/login', { username: 'boss', password: PW }); assert.equal((await c.req('GET', '/api/me')).status, 401); });
   await t('a used TOTP code cannot be replayed', async () => { const a = store.adminByName('edit'); const secret = store.totpSecret(a); const step = Math.floor(Date.now() / 30000) + 1000; const code = K.hotp(K.b32dec(secret), step); store.db.prepare('UPDATE admins SET totp_last=? WHERE id=?').run(step, a.id); const c = client(); const p = await c.req('POST', '/api/login', { username: 'edit', password: PW }); assert.equal((await c.req('POST', '/api/login/totp', { pending: p.json.pending, code })).status, 401); store.db.prepare('UPDATE admins SET totp_last=0,fails=0 WHERE id=?').run(a.id); });
@@ -38,11 +38,17 @@ let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++
   await t('non-JSON body is refused', async () => { assert.equal((await boss.req('PUT', '/api/draft/daily_message', 'x=1', { raw: true, headers: { 'Content-Type': 'text/plain' } })).status, 415); });
   await t('security headers + CSP on every response', async () => { const r = await boss.req('GET', '/'); assert.equal(r.headers.get('x-content-type-options'), 'nosniff'); assert.equal(r.headers.get('x-frame-options'), 'DENY'); assert.match(r.headers.get('content-security-policy'), /script-src 'self'/); assert.doesNotMatch(r.headers.get('content-security-policy'), /unsafe-inline/); });
   await t('static server blocks path traversal', async () => { for (const p of ['/../src/db.js', '/%2e%2e/src/db.js', '/..%2fsrc%2fdb.js', '/data/markaz.db', '/../package.json']) { const r = await boss.req('GET', p); assert.ok(r.status === 404 || r.status === 400, p + ' -> ' + r.status); assert.doesNotMatch(r.text, /DatabaseSync|"name"/); } });
-  await t('oversized body is rejected', async () => { const r = await boss.req('PUT', '/api/draft/khanqah', { value: { ur: 'x'.repeat(2e6), en: '' } }); assert.equal(r.status, 413); });
+  await t('oversized body is rejected', async () => { const r = await boss.req('PUT', '/api/draft/khanqah', { value: { ur: 'x'.repeat(4.2e6), en: '' } }); assert.equal(r.status, 413); });
 
   console.log('\nRoles');
   const ed = client(); await ed.login('edit'); const pub = client(); await pub.login('pub');
   await t('editor can save drafts but cannot publish or manage users', async () => { assert.equal((await ed.req('PUT', '/api/draft/daily_message', { value: { ur: 'سلام', en: 'Peace' } })).status, 200); assert.equal((await ed.req('POST', '/api/publish', { note: 'x' })).status, 403); assert.equal((await ed.req('GET', '/api/users')).status, 403); assert.equal((await ed.req('GET', '/api/audit')).status, 403); });
+  console.log('\nSecurity settings (protect)');
+  await t('protect defaults: everything blocked, watermark off, copyright on', async () => { const o = C.cleanAll({}).protect; for (const k of ['allow_screenshot', 'allow_select', 'allow_copy', 'allow_longpress', 'allow_image_download', 'allow_audio_download', 'allow_video_download', 'allow_cast', 'allow_pdf_download', 'allow_print', 'allow_share', 'wm_user', 'app_lock']) assert.equal(o[k], false, k); assert.equal(o.wm_on, false); assert.equal(o.copyright_on, true); assert.equal(o.wm_move, true); assert.equal(o.expire_days, 0); });
+  await t('protect: only real booleans allow; strings/numbers do not', async () => { const o = C.clean('protect', { allow_copy: 'true', allow_share: 1, allow_select: true }); assert.equal(o.allow_copy, false); assert.equal(o.allow_share, false); assert.equal(o.allow_select, true); });
+  await t('protect: bad numbers are refused', async () => { assert.throws(() => C.clean('protect', { wm_opacity: 99 })); assert.throws(() => C.clean('protect', { expire_days: -1 })); assert.throws(() => C.clean('protect', { expire_days: 1.5 })); });
+  await t('only an owner can change security settings; editor and publisher get 403', async () => { assert.equal((await ed.req('PUT', '/api/draft/protect', { value: { allow_copy: true } })).status, 403); assert.equal((await pub.req('PUT', '/api/draft/protect', { value: { allow_copy: true } })).status, 403); const r = await boss.req('PUT', '/api/draft/protect', { value: { allow_share: true, wm_opacity: 12 } }); assert.equal(r.status, 200); assert.equal(r.json.value.allow_share, true); assert.equal(r.json.value.wm_opacity, 12); });
+  await t('security change is written to the audit log', async () => { const a = await boss.req('GET', '/api/audit?limit=30'); const s = a.text; assert.ok(s.includes('draft.save') && s.includes('protect')); });
   await t('publisher can publish but cannot manage users', async () => { assert.equal((await pub.req('GET', '/api/users')).status, 403); });
 
   console.log('\nContent, validation, publish');
@@ -56,11 +62,32 @@ let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++
   console.log('\nImage upload');
   const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), crypto.randomBytes(200)]);
   let imgUrl;
+  await t('library/media categories, items and menu_forms validate', async () => {
+    let r = await boss.req('PUT', '/api/draft/media_categories', { value: [{ id: 'audio', ur: 'آڈیو', en: 'Audio' }, { id: 'hikayat', ur: 'حکایات' }] }); assert.equal(r.status, 200);
+    r = await boss.req('PUT', '/api/draft/media_categories', { value: [{ id: 'a', ur: 'x' }, { id: 'a', ur: 'y' }] }); assert.equal(r.status, 400); assert.match(r.json.error, /duplicate/);
+    r = await boss.req('PUT', '/api/draft/media_categories', { value: [{ id: 'Bad Id', ur: 'x' }] }); assert.equal(r.status, 400);
+    r = await boss.req('PUT', '/api/draft/media', { value: [{ title: 'Story', category: 'hikayat', text: 'متن' }, { title: 'Bayan', category: 'audio', url: 'https://example.com/a.mp3' }] }); assert.equal(r.status, 200);
+    r = await boss.req('PUT', '/api/draft/media', { value: [{ title: 'Empty', category: 'audio' }] }); assert.equal(r.status, 400); assert.match(r.json.error, /link or some text/);
+    r = await boss.req('PUT', '/api/draft/library', { value: [{ title: 'Book', category: 'quran', author: 'A', url: 'https://example.com/b.pdf' }] }); assert.equal(r.status, 200);
+    r = await boss.req('PUT', '/api/draft/library', { value: [{ title: 'No link', category: 'quran' }] }); assert.equal(r.status, 400);
+    r = await boss.req('PUT', '/api/draft/library', { value: Array.from({ length: 1500 }, (_, i) => ({ title: 'B' + i, category: 'quran', url: 'https://example.com/' + i })) }); assert.equal(r.status, 200);
+    r = await boss.req('PUT', '/api/draft/menu_forms', { value: { guidance: '12867', meeting: '' } }); assert.equal(r.status, 200); assert.equal(r.json.value.guidance, '12867');
+    const d = await boss.req('GET', '/api/draft'); assert.ok(d.json.draft.library_categories.length >= 4); assert.equal(d.json.draft.media_categories.length, 2);
+  });
+  await t('backup export can be restored; editors cannot import; junk refused', async () => {
+    const ex = await boss.req('GET', '/api/export'); assert.equal(ex.status, 200);
+    let r = await boss.req('PUT', '/api/draft/daily_message', { value: { ur: 'تبدیل', en: 'changed' } }); assert.equal(r.status, 200);
+    r = await boss.req('POST', '/api/import', { content: ex.json }); assert.equal(r.status, 200); assert.ok(r.json.sections >= 5);
+    const d = await boss.req('GET', '/api/draft'); assert.notEqual(d.json.draft.daily_message.en, 'changed');
+    assert.equal((await boss.req('POST', '/api/import', { content: [1] })).status, 400); assert.equal((await boss.req('POST', '/api/import', { content: { x: 1 } })).status, 400);
+    assert.equal((await ed.req('POST', '/api/import', { content: ex.json })).status, 403);
+  });
+  await t('backup status reports OFF without MySQL; save-now refused', async () => { const r = await boss.req('GET', '/api/backup-status'); assert.equal(r.status, 200); assert.equal(r.json.enabled, false); assert.equal((await boss.req('POST', '/api/backup-now', {})).status, 400); });
   await t('rejects a script/HTML renamed to .png', async () => { const r = await ed.req('POST', '/api/media', { name: 'a.png', data: Buffer.from('<script>alert(1)</script>').toString('base64') }); assert.equal(r.status, 400); });
   await t('rejects SVG', async () => { const r = await ed.req('POST', '/api/media', { name: 'a.svg', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>').toString('base64') }); assert.equal(r.status, 400); });
-  await t('accepts a real PNG and serves it with safe headers under a random name', async () => { const r = await ed.req('POST', '/api/media', { name: '../../evil.png', data: PNG.toString('base64') }); assert.equal(r.status, 200); assert.match(r.json.name, /^[a-f0-9]{32}\.png$/); imgUrl = r.json.url; const g = await fetch(base + imgUrl); assert.equal(g.headers.get('content-type'), 'image/png'); assert.equal(g.headers.get('x-content-type-options'), 'nosniff'); assert.match(g.headers.get('content-security-policy'), /sandbox/); assert.equal(Buffer.from(await g.arrayBuffer()).equals(PNG), true); });
+  await t('accepts a real PNG and serves it with safe headers under a random name', async () => { const r = await ed.req('POST', '/api/media', { name: '../../evil.png', data: PNG.toString('base64') }); assert.equal(r.status, 200); assert.match(r.json.name, /^[a-f0-9]{32}\.png$/); imgUrl = r.json.url; assert.equal((await fetch(base + imgUrl)).status, 403); /* members-only by default */ const g = await fetch(base + imgUrl, { headers: { Cookie: ed.cookie } }); assert.equal(g.headers.get('content-type'), 'image/png'); assert.equal(g.headers.get('x-content-type-options'), 'nosniff'); assert.match(g.headers.get('content-security-policy'), /sandbox/); assert.equal(Buffer.from(await g.arrayBuffer()).equals(PNG), true); });
   await t('media route rejects odd names', async () => { for (const n of ['..%2f..%2fetc%2fpasswd', 'x.html', 'ABC.png']) assert.equal((await client().req('GET', '/media/' + n)).status, 404); });
-  await t('gallery with uploaded image is published with an absolute URL', async () => { assert.equal((await boss.req('PUT', '/api/draft/gallery', { value: [{ u: imgUrl, c: { ur: 'تصویر', en: 'Photo' } }] })).status, 200); await pub.req('POST', '/api/publish', { note: 'gallery' }); const c = (await client().req('GET', '/content.json')).json; assert.equal(c.gallery[0].u, 'https://admin.test' + imgUrl); });
+  await t('gallery with uploaded image is published with an absolute URL', async () => { assert.equal((await boss.req('PUT', '/api/draft/protect', { value: { members_on: false } })).status, 200); assert.equal((await boss.req('PUT', '/api/draft/gallery', { value: [{ u: imgUrl, c: { ur: 'تصویر', en: 'Photo' } }] })).status, 200); await pub.req('POST', '/api/publish', { note: 'gallery' }); const c = (await client().req('GET', '/content.json')).json; assert.equal(c.gallery[0].u, 'https://admin.test' + imgUrl); });
   await t('image used in gallery draft cannot be deleted', async () => { assert.equal((await pub.req('DELETE', '/api/media/' + imgUrl.split('/').pop())).status, 409); });
   await t('gallery rejects a fake /media/ path', async () => { assert.equal((await boss.req('PUT', '/api/draft/gallery', { value: [{ u: '/media/../../x.png' }] })).status, 400); });
 
@@ -76,7 +103,7 @@ let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++
   await t('logout invalidates the session', async () => { const c = client(); await c.login('boss'); assert.equal((await c.req('POST', '/api/logout', {})).status, 200); const old = c.cookie; c.cookie = old; assert.equal((await c.req('GET', '/api/me')).status, 401); });
 
   console.log('\nHTTPS enforcement');
-  await t('secure mode refuses plain http', async () => { const s2 = createServer(store, { secure: true, trustProxy: false }); await new Promise((r) => s2.listen(0, '127.0.0.1', r)); const r = await fetch(`http://127.0.0.1:${s2.address().port}/api/login`, { method: 'POST' }); assert.equal(r.status, 426); const s3 = createServer(store, { secure: true, trustProxy: true }); await new Promise((r2) => s3.listen(0, '127.0.0.1', r2)); const ok = await fetch(`http://127.0.0.1:${s3.address().port}/health`, { headers: { 'x-forwarded-proto': 'https' } }); assert.equal(ok.status, 200); s2.close(); s3.close(); });
+  await t('secure mode refuses plain http', async () => { const s2 = createServer(store, { secure: true, trustProxy: false }); await new Promise((r) => s2.listen(0, '127.0.0.1', r)); const r = await fetch(`http://127.0.0.1:${s2.address().port}/api/login`, { method: 'POST' }); assert.equal(r.status, 426); const s3 = createServer(store, { secure: true, trustProxy: true }); await new Promise((r2) => s3.listen(0, '127.0.0.1', r2)); const ok = await fetch(`http://127.0.0.1:${s3.address().port}/health`, { headers: { 'x-forwarded-proto': 'https' } }); assert.equal(ok.status, 200); assert.equal((await fetch(`http://127.0.0.1:${s3.address().port}/health`)).status, 200); const bad = await fetch(`http://127.0.0.1:${s3.address().port}/api/login`, { method: 'POST', headers: { 'x-forwarded-proto': 'http' } }); assert.equal(bad.status, 426); s2.close(); s3.close(); });
 
   console.log(`\n${pass} passed, ${fail} failed`); srv.close(); store.close(); process.exit(fail ? 1 : 0);
 })();

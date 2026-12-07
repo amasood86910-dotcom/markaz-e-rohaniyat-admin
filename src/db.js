@@ -1,7 +1,7 @@
 'use strict';
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs'), path = require('node:path');
-const K = require('./cryptoutil'), C = require('./content');
+const RL = require('./roles'); const K = require('./cryptoutil'), C = require('./content');
 
 function open(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -9,7 +9,7 @@ function open(file) {
   if (file !== ':memory:') { try { fs.chmodSync(file, 0o600); } catch {} }
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL COLLATE NOCASE, pw_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(role IN('owner','publisher','editor')), totp_enc TEXT, totp_ok INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0,
+  role TEXT NOT NULL CHECK(role IN('super_admin','admin','content_manager','editor','reviewer','support')), totp_enc TEXT, totp_ok INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0,
   fails INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, pw_changed_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(id_hash TEXT PRIMARY KEY, admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE, csrf TEXT NOT NULL,
   created INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires INTEGER NOT NULL, ip TEXT, ua TEXT);
@@ -26,7 +26,30 @@ CREATE TABLE IF NOT EXISTS member_devices(token_hash TEXT PRIMARY KEY, member_id
 CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL COLLATE NOCASE, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', pass TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active' CHECK(status IN('active','blocked')), member_id INTEGER, max_devices INTEGER NOT NULL DEFAULT 3, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, last_login INTEGER);
 CREATE TABLE IF NOT EXISTS account_sessions(token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, device TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER, ip TEXT);
 CREATE TABLE IF NOT EXISTS account_codes(account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, purpose TEXT NOT NULL, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account_id,purpose));
-CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);`);
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS email_log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, to_mask TEXT, purpose TEXT, ok INTEGER NOT NULL, error TEXT, attempts INTEGER NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS ix_sessions_admin ON sessions(admin_id); CREATE INDEX IF NOT EXISTS ix_sessions_exp ON sessions(expires);
+CREATE INDEX IF NOT EXISTS ix_accsess_acc ON account_sessions(account_id); CREATE INDEX IF NOT EXISTS ix_memdev_member ON member_devices(member_id);
+CREATE INDEX IF NOT EXISTS ix_acc_login ON accounts(last_login); CREATE INDEX IF NOT EXISTS ix_acc_created ON accounts(created_at); CREATE INDEX IF NOT EXISTS ix_acc_member ON accounts(member_id);
+CREATE INDEX IF NOT EXISTS ix_email_at ON email_log(at); CREATE INDEX IF NOT EXISTS ix_audit_at ON audit(at); CREATE INDEX IF NOT EXISTS ix_drafts_upd ON drafts(updated_at);`);
+
+  { // roles: older databases only allow owner/publisher/editor; rebuild the admins table once (backup file first), keeping every row and id
+    const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='admins'").get() || {}).sql || '';
+    if (/'owner'/.test(sql)) {
+      if (file !== ':memory:') { try { fs.copyFileSync(file, file + '.before-roles-' + Date.now() + '.bak'); } catch {} }
+      db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;');
+      try {
+        db.exec(`CREATE TABLE admins_new(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL COLLATE NOCASE, pw_hash TEXT NOT NULL,
+  role TEXT NOT NULL CHECK(role IN('super_admin','admin','content_manager','editor','reviewer','support')), totp_enc TEXT, totp_ok INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0,
+  fails INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, pw_changed_at INTEGER NOT NULL);
+INSERT INTO admins_new(id,username,pw_hash,role,totp_enc,totp_ok,totp_last,fails,locked_until,disabled,created_at,pw_changed_at)
+ SELECT id,username,pw_hash,CASE role WHEN 'owner' THEN 'super_admin' WHEN 'publisher' THEN 'content_manager' ELSE role END,totp_enc,totp_ok,totp_last,fails,locked_until,disabled,created_at,pw_changed_at FROM admins;
+DROP TABLE admins; ALTER TABLE admins_new RENAME TO admins; COMMIT;`);
+      } catch (e) { try { db.exec('ROLLBACK'); } catch {} db.exec('PRAGMA foreign_keys=ON;'); throw e; }
+      db.exec('PRAGMA foreign_keys=ON;');
+      const bad = db.prepare('PRAGMA foreign_key_check').all(); if (bad.length) throw new Error('Role migration left broken references: ' + bad.length);
+    }
+  }
   { const cols = db.prepare('PRAGMA table_info(members)').all().map((c) => c.name); if (!cols.includes('account_id')) db.exec('ALTER TABLE members ADD COLUMN account_id INTEGER'); if (!cols.includes('auto')) db.exec('ALTER TABLE members ADD COLUMN auto INTEGER NOT NULL DEFAULT 0'); }
   return db;
 }
@@ -54,7 +77,7 @@ function Store(file, { keyHex, baseUrl }) {
     adminCount: () => q('SELECT count(*) c FROM admins').get().c,
     createAdmin(username, password, role) {
       if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) throw new C.VErr('Username: 3-32 letters, digits, _ . -');
-      if (!['owner', 'publisher', 'editor'].includes(role)) throw new C.VErr('Invalid role');
+      role = RL.norm(role); if (!RL.valid(role)) throw new C.VErr('Invalid role');
       const p = K.pwProblem(password); if (p) throw new C.VErr(p);
       if (q('SELECT 1 FROM admins WHERE username=?').get(username)) throw new C.VErr('Username already exists');
       const secret = K.b32enc(require('node:crypto').randomBytes(20));
@@ -81,8 +104,8 @@ function Store(file, { keyHex, baseUrl }) {
     resetTotp(id) { const secret = K.b32enc(require('node:crypto').randomBytes(20)); q('UPDATE admins SET totp_enc=?,totp_ok=0,totp_last=0 WHERE id=?').run(K.enc(secret, keyHex), id); q('DELETE FROM sessions WHERE admin_id=?').run(id); return secret; },
     // returns true when code is valid (and burns the time step so it cannot be reused)
     useTotp(a, code) { const step = K.verifyTotp(S.totpSecret(a), code, a.totp_last); if (!step) return false; q('UPDATE admins SET totp_last=?,totp_ok=1 WHERE id=?').run(step, a.id); return true; },
-    patchAdmin(id, { role, disabled }) { if (role) { if (!['owner', 'publisher', 'editor'].includes(role)) throw new C.VErr('Invalid role'); q('UPDATE admins SET role=? WHERE id=?').run(role, id); } if (disabled !== undefined) { q('UPDATE admins SET disabled=? WHERE id=?').run(disabled ? 1 : 0, id); if (disabled) q('DELETE FROM sessions WHERE admin_id=?').run(id); } if (role) q('DELETE FROM sessions WHERE admin_id=?').run(id); },
-    activeOwners: () => q("SELECT count(*) c FROM admins WHERE role='owner' AND disabled=0").get().c,
+    patchAdmin(id, { role, disabled }) { if (role) { role = RL.norm(role); if (!RL.valid(role)) throw new C.VErr('Invalid role'); q('UPDATE admins SET role=? WHERE id=?').run(role, id); } if (disabled !== undefined) { q('UPDATE admins SET disabled=? WHERE id=?').run(disabled ? 1 : 0, id); if (disabled) q('DELETE FROM sessions WHERE admin_id=?').run(id); } if (role) q('DELETE FROM sessions WHERE admin_id=?').run(id); },
+    activeOwners: () => q("SELECT count(*) c FROM admins WHERE role='super_admin' AND disabled=0").get().c,
     // ---------- pending (between password and TOTP) + sessions ----------
     newPending(adminId) { const t = K.token(); q('DELETE FROM pending WHERE expires<?').run(now()); q('INSERT INTO pending(id_hash,admin_id,expires) VALUES(?,?,?)').run(K.sha(t), adminId, now() + 5 * 60000); return t; },
     getPending(t) { const r = q('SELECT * FROM pending WHERE id_hash=?').get(K.sha(String(t))); return r && r.expires > now() ? r : null; },
