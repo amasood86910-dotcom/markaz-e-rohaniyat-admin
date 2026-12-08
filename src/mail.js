@@ -7,12 +7,29 @@ const b64 = (s) => Buffer.from(String(s), 'utf8').toString('base64');
 const enc = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`);
 const clean = (s) => String(s).replace(/[\r\n]+/g, ' ').trim();
 
+// Option B (use when the host blocks outgoing SMTP ports, "connect EACCES ...:465"): send through an email company's HTTPS API (port 443).
+//   MAIL_API = resend | brevo,  MAIL_API_KEY = the key,  SMTP_FROM = a sender the company has verified
 function config(env = process.env) {
+  if (env.MAIL_API_KEY && /^(resend|brevo)$/i.test(env.MAIL_API || '')) return { api: env.MAIL_API.toLowerCase(), key: env.MAIL_API_KEY, from: env.SMTP_FROM || '' };
   if (!env.SMTP_HOST) return null;
   return { host: env.SMTP_HOST, port: Number(env.SMTP_PORT || 465), user: env.SMTP_USER || '', pass: env.SMTP_PASS || '', from: env.SMTP_FROM || env.SMTP_USER || '', insecure: env.SMTP_INSECURE === '1' };
 }
 
+async function sendApi(cfg, to, subject, text, html) {
+  const addr = (/<([^>]+)>/.exec(cfg.from) || [null, cfg.from])[1], nm = (/^\s*"?([^"<]*?)"?\s*</.exec(cfg.from) || [null, ''])[1].trim();
+  if (!/^[^\s@<>]+@[^\s@<>]+$/.test(to) || !/^[^\s@<>]+@[^\s@<>]+$/.test(addr || '')) throw new Error('Bad email address (set SMTP_FROM to a verified sender)');
+  const f = cfg.fetch || fetch; let r;
+  const req = cfg.api === 'brevo'
+    ? ['https://api.brevo.com/v3/smtp/email', { 'api-key': cfg.key }, { sender: { email: addr, ...(nm ? { name: nm } : {}) }, to: [{ email: to }], subject: clean(subject), textContent: text, ...(html ? { htmlContent: html } : {}) }]
+    : ['https://api.resend.com/emails', { authorization: 'Bearer ' + cfg.key }, { from: cfg.from, to: [to], subject: clean(subject), text, ...(html ? { html } : {}) }];
+  try { r = await f(req[0], { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', ...req[1] }, body: JSON.stringify(req[2]), signal: AbortSignal.timeout(cfg.timeoutMs || 15000) }); }
+  catch (e) { const x = new Error('Email service unreachable: ' + (e.cause && e.cause.code || e.message)); x.temp = true; throw x; }
+  if (r.status >= 200 && r.status < 300) return true;
+  let m = ''; try { m = String((await r.json()).message || '').slice(0, 160); } catch {}
+  const x = new Error(`Email service said (${r.status}): ${m || 'refused'}`); x.smtp = r.status; x.temp = r.status >= 500 || r.status === 429; throw x;
+}
 function send(cfg, to, subject, text, html) {
+  if (cfg.api) return sendApi(cfg, to, subject, text, html);
   return new Promise((ok, bad) => {
     const addr = (/<([^>]+)>/.exec(cfg.from) || [null, cfg.from])[1];
     if (!/^[^\s@<>]+@[^\s@<>]+$/.test(to) || !/^[^\s@<>]+@[^\s@<>]+$/.test(addr)) return bad(new Error('Bad email address'));

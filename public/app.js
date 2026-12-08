@@ -3,11 +3,15 @@ const $app = document.getElementById('app');
 let csrf = '', me = null, draft = null, status = null, meta = {};
 const h = (tag, a, ...kids) => { const e = document.createElement(tag); for (const k in (a || {})) { const v = a[k]; if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v === true) e.setAttribute(k, ''); else if (v !== false && v != null) e.setAttribute(k, v); } for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(c)); return e; };
 const toast = (m, bad) => { const t = document.getElementById('toast'); t.textContent = m; t.className = 'on' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => (t.className = ''), bad ? 5000 : 2200); };
+const seen = {}; // section -> updated_at of the version this browser last read or wrote (lost-update guard, see PUT /api/draft/:section)
 async function api(method, url, body) {
+  const dm = method === 'PUT' && /^\/api\/draft\/([a-z_]+)$/.exec(url); if (dm && seen.__ready && body && body.base === undefined) body = { ...body, base: seen[dm[1]] || 0 };
   const r = await fetch(url, { method, credentials: 'same-origin', headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(method !== 'GET' ? { 'X-CSRF-Token': csrf } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && me) { me = null; csrf = ''; loginView('Session ended. Please sign in again.'); throw new Error('signed out'); }
   if (!r.ok) throw new Error(j.error || 'Error ' + r.status);
+  if (dm && j.updated_at !== undefined) seen[dm[1]] = j.updated_at;
+  if (method === 'GET' && url === '/api/draft' && j.meta) { for (const k of Object.keys(seen)) delete seen[k]; for (const [k, v] of Object.entries(j.meta)) seen[k] = v.updated_at; seen.__ready = true; }
   return j;
 }
 const fmt = (t) => t ? new Date(t).toLocaleString() : '';
@@ -242,7 +246,7 @@ async function editSection(name) {
   const faBtn = name === 'fatawa' ? h('div', { class: 'row' }, h('button', { class: 'sm', onclick: async () => { try { if (dirty && !confirm('Unsaved edits on this page will be lost. Continue?')) return; const r = await api('POST', '/api/fatawa/import', {}); status = r.status; toast(`Imported ${r.added} new, ${r.updated || 0} updated, ${r.total} total, ${r.total} total`); await loadDraft(); editSection(name); } catch (e) { toast(e.message, true); } } }, 'Import verified fatwa pack (links to real fatwas)'), h('span', { class: 'mu' }, 'Adds the bundled records (title + source + original link). Duplicates are skipped.')) : null;
   const duBtn = name === 'duas' ? h('div', { class: 'row' }, h('button', { class: 'sm', onclick: async () => { try { if (dirty && !confirm('Unsaved edits on this page will be lost. Continue?')) return; const r = await api('POST', '/api/duas/import', {}); status = r.status; toast(`Imported ${r.added} new, ${r.skipped} duplicates skipped, ${r.total} total`); await loadDraft(); editSection(name); } catch (e) { toast(e.message, true); } } }, 'Import Sunnah duas (Hisnul Muslim references)'), h('span', { class: 'mu' }, 'Adds the bundled Sunnah records. Rabbana duas are NOT touched (they have their own menu). Duplicates are skipped.')) : null;
   const body = sc.t === 'gallery' ? galleryEd(holder, 'v', mark) : field({ ...sc, label: '' }, holder, 'v', mark);
-  const save = h('button', { onclick: async () => { try { const r = await api('PUT', '/api/draft/' + name, { value: holder.v }); holder.v = r.value; status = r.status; dirty = false; st.textContent = 'Saved to draft ✔ (publish from Dashboard to send to the app)'; st.className = 'mu'; toast('Saved'); window.onbeforeunload = null; window.__pend = null; } catch (e) { toast(e.message, true); } } }, 'Save draft');
+  const save = h('button', { onclick: async () => { try { const r = await api('PUT', '/api/draft/' + name, { value: holder.v }); status = r.status; dirty = false; st.textContent = 'Saved to draft ✔ (publish from Dashboard to send to the app)'; st.className = 'mu'; toast('Saved'); window.onbeforeunload = null; window.__pend = null; } catch (e) { toast(e.message, true); } } }, 'Save draft');
   window.onbeforeunload = () => (dirty ? 'Unsaved changes' : undefined);
   shell('#/', h('p', null, h('a', { href: '#/' }, '← Dashboard')), h('div', { class: 'card' }, h('h2', null, sc.label), descFull(sc.en), faBtn, duBtn, body), h('div', { class: 'bar' }, save, st));
 }
@@ -259,7 +263,7 @@ function namesEditor(name) {
       if (!out.length) return toast('Nothing to import', true); if (bad.length && !confirm(`Rows ${bad.slice(0, 10).join(', ')} are invalid and will be skipped. Continue?`)) return;
       try { const v = mode.value === 'replace' ? out : [...holder.v, ...out]; const r = await api('PUT', '/api/draft/' + name, { value: v }); status = r.status; draft[name] = r.value; toast(`${out.length} names imported to draft`); editSection(name); } catch (e) { toast(e.message, true); } } }, 'Import into draft');
   const list = field({ ...sc, label: '' }, holder, 'v', mark);
-  const save = h('button', { onclick: async () => { try { const r = await api('PUT', '/api/draft/' + name, { value: holder.v }); holder.v = r.value; draft[name] = r.value; status = r.status; dirty = false; st.textContent = 'Saved to draft ✔ (publish from Dashboard to send to the app)'; st.className = 'mu'; toast('Saved'); window.onbeforeunload = null; window.__pend = null; } catch (e) { toast(e.message, true); } } }, 'Save draft');
+  const save = h('button', { onclick: async () => { try { const r = await api('PUT', '/api/draft/' + name, { value: holder.v }); draft[name] = r.value; status = r.status; dirty = false; st.textContent = 'Saved to draft ✔ (publish from Dashboard to send to the app)'; st.className = 'mu'; toast('Saved'); window.onbeforeunload = null; window.__pend = null; } catch (e) { toast(e.message, true); } } }, 'Save draft');
   window.onbeforeunload = () => (dirty ? 'Unsaved changes' : undefined);
   shell('#/', h('p', null, h('a', { href: '#/' }, '← Dashboard')), h('div', { class: 'card' }, h('h2', null, sc.label), h('p', { class: 'mu' }, sc.en), h('p', { class: 'mu' }, `${holder.v.length} names in draft. Only add names from a verified source; have a scholar review the translation before publishing.`)),
     h('div', { class: 'card' }, h('h3', null, 'Bulk add'), ta, h('div', { class: 'rowg' }, mode, imp), prev), h('div', { class: 'card' }, h('h3', null, 'Edit one by one'), list), h('div', { class: 'bar' }, save, st));
@@ -425,7 +429,7 @@ async function users() {
     h('div', { class: 'card' }, h('h3', null, 'Add user'), h('label', null, 'Username'), un, h('label', null, 'Temporary password (min 12 chars, 3 character types)'), pw, h('label', null, 'Role'), role, h('p'), h('button', { onclick: act(async () => { await api('POST', '/api/users', { username: un.value, password: pw.value, role: role.value }); toast('User created. They will set up 2-step at first sign-in.'); }) }, 'Create')), matrix);
 }
 async function premium() {
-  const dr = await api('GET', '/api/draft'); const pr = Object.assign({}, dr.protect || {}); const set = (k, v) => { pr[k] = v; };
+  const dr = await api('GET', '/api/draft'); const pr = Object.assign({}, (dr.draft && dr.draft.protect) || {}); const set = (k, v) => { pr[k] = v; };
   const chk = (k, dflt) => h('input', { type: 'checkbox', checked: pr['prem_' + k] === undefined ? dflt : pr['prem_' + k] === true, onchange: (ev) => set('prem_' + k, ev.target.checked) });
   const tx = (k, label, extra = {}) => [h('label', null, label), h('input', { type: 'text', value: pr[k] || '', maxlength: 600, ...extra, oninput: (ev) => set(k, ev.target.value) })];
   const master = h('input', { type: 'checkbox', checked: pr.members_on !== false, onchange: (ev) => set('members_on', ev.target.checked) });
@@ -577,7 +581,7 @@ async function emailLog() {
   const r = await api('GET', '/api/email-log'); const t = r.totals || {}; const ts = (x) => new Date(x).toLocaleString();
   shell('#/emaillog', h('div', { class: 'card' }, h('h2', null, 'Email log'),
     h('p', { class: 'mu' }, 'Every email the system tried to send. "Delivered" means the mail server ACCEPTED it; whether it reaches the inbox (or spam) cannot be seen from here. Temporary errors are retried up to 3 times automatically. Addresses are partly hidden.'),
-    h('div', { class: 'row' }, h('span', { class: 'tag ' + (r.on ? '' : 'bad') }, r.on ? 'Email is ON' : 'Email is OFF: SMTP_HOST is not set'), h('span', { class: 'tag' }, `${t.n || 0} sent in total`), h('span', { class: 'tag' }, `${t.ok || 0} accepted`), h('span', { class: 'tag ' + ((t.failed || 0) ? 'warn' : '') }, `${t.failed || 0} failed`), h('span', { class: 'tag' }, `${t.retried || 0} needed a retry`), h('span', { class: 'tag' }, r.notify ? 'New-account notice to admin: ON' : 'New-account notice: OFF (set ADMIN_NOTIFY_EMAIL)')),
+    h('div', { class: 'row' }, h('span', { class: 'tag ' + (r.on ? '' : 'bad') }, r.on ? 'Email is ON' : 'Email is OFF: set SMTP_HOST or MAIL_API in the secrets'), h('span', { class: 'tag' }, `${t.n || 0} sent in total`), h('span', { class: 'tag' }, `${t.ok || 0} accepted`), h('span', { class: 'tag ' + ((t.failed || 0) ? 'warn' : '') }, `${t.failed || 0} failed`), h('span', { class: 'tag' }, `${t.retried || 0} needed a retry`), h('span', { class: 'tag' }, r.notify ? 'New-account notice to admin: ON' : 'New-account notice: OFF (set ADMIN_NOTIFY_EMAIL)')),
     r.rows.length ? h('table', null, h('tr', null, ['When', 'To', 'Type', 'Result', 'Tries', 'Reason'].map((x) => h('th', null, x))), r.rows.map((x) => h('tr', null, h('td', null, ts(x.at)), h('td', null, x.to_mask), h('td', null, x.purpose), h('td', null, x.ok ? h('span', { class: 'tag' }, 'accepted') : h('span', { class: 'tag bad' }, 'FAILED')), h('td', null, String(x.attempts)), h('td', null, x.error || '')))) : h('p', { class: 'mu' }, 'No emails have been sent yet.')));
 }
 async function route() {

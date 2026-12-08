@@ -27,6 +27,6 @@ if (!store.adminCount() && process.env.ADMIN_USERNAME && process.env.ADMIN_PASSW
 }
 if (!store.adminCount()) console.log('No admin yet. Set ADMIN_USERNAME and ADMIN_PASSWORD (or run node scripts/create-admin.js).');
 if (!baseUrl) console.log('Warning: PUBLIC_URL is not set (needed for gallery image links), e.g. https://admin.markazerohaniyat.com');
-if (prep.persist) { const snaps = startSnapshots(store, prep.persist, DATA); backup.info = snaps.info; backup.now = snaps.now; snaps.now();
+if (prep.persist) { const snaps = startSnapshots(store, prep.persist, DATA, { every: 5000 }); backup.info = snaps.info; backup.now = snaps.now; snaps.now();
   const bye = async () => { try { await snaps.now(); } catch {} process.exit(0); }; process.on('SIGTERM', bye); process.on('SIGINT', bye); }
 })().catch((e) => { console.error('Startup failed:', e); process.exit(1); });
