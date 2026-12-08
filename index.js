@@ -3,12 +3,9 @@ const fs = require('node:fs'), path = require('node:path'), crypto = require('no
 const { Store } = require('./src/db'), { createServer } = require('./src/server'), { prepare, startSnapshots } = require('./src/persist');
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA, { recursive: true });
-// Encryption key for stored 2-step secrets: env var wins, else a generated key file next to the database.
-let key = process.env.MARKAZ_KEY;
-if (!key) { const f = path.join(DATA, '.key'); if (!fs.existsSync(f)) fs.writeFileSync(f, crypto.randomBytes(32).toString('hex'), { mode: 0o600 }); key = fs.readFileSync(f, 'utf8').trim(); }
-if (!/^[0-9a-f]{64}$/i.test(key)) { console.error('MARKAZ_KEY must be 64 hex characters'); process.exit(1); }
 (async () => {
 const prep = await prepare(DATA); console.log(prep.note);
+let key; try { key = await require('./src/keystore').resolveKey({ dataDir: DATA, dbFile: path.join(DATA, 'markaz.db'), persist: prep.persist }); } catch (e) { console.error('STOPPED: ' + e.message); process.exit(1); }
 const baseUrl = process.env.PUBLIC_URL || '';
 const store = Store(path.join(DATA, 'markaz.db'), { keyHex: key, baseUrl });
 try { const seed = JSON.parse(fs.readFileSync(path.join(__dirname, 'seed', 'content.json'), 'utf8')); if (store.seedIfEmpty(seed)) { store.audit('system', 'seed', 'initial draft imported from seed/content.json', 'local'); console.log('First run: draft filled from seed/content.json (not published yet).'); } } catch (e) { console.error('Seed skipped:', e.message); }
@@ -27,6 +24,6 @@ if (!store.adminCount() && process.env.ADMIN_USERNAME && process.env.ADMIN_PASSW
 }
 if (!store.adminCount()) console.log('No admin yet. Set ADMIN_USERNAME and ADMIN_PASSWORD (or run node scripts/create-admin.js).');
 if (!baseUrl) console.log('Warning: PUBLIC_URL is not set (needed for gallery image links), e.g. https://admin.markazerohaniyat.com');
-if (prep.persist) { const snaps = startSnapshots(store, prep.persist, DATA, { every: 5000 }); backup.info = snaps.info; backup.now = snaps.now; snaps.now();
+if (prep.persist) { const snaps = startSnapshots(store, prep.persist, DATA, { every: 5000, synced: prep.synced }); backup.info = snaps.info; backup.now = snaps.now; snaps.now();
   const bye = async () => { try { await snaps.now(); } catch {} process.exit(0); }; process.on('SIGTERM', bye); process.on('SIGINT', bye); }
 })().catch((e) => { console.error('Startup failed:', e); process.exit(1); });

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), os = requ
 const { Store } = require('../src/db'), { prepare, startSnapshots, openMysql } = require('../src/persist');
 let pass = 0, fail = 0; const t = async (n, f) => { try { await f(); pass++; console.log('  ok  ' + n); } catch (e) { fail++; console.log('FAIL  ' + n + '\n      ' + (e.stack || e).split('\n').slice(0, 3).join('\n      ')); } };
 // in-memory stand-in for mysql2/promise (what the real driver returns for the same calls)
-const fake = () => { const st = { rows: {}, legacy: null }; return { st, createPool: () => ({ async query(sql, a) { if (/CREATE TABLE/.test(sql)) return [[]]; if (/FROM markaz_snapshots/.test(sql)) { const r = st.rows[a[0]]; return [r ? [{ saved_at: r.at, bytes: r.bytes }] : []]; } if (/FROM markaz_snapshot WHERE/.test(sql)) return [st.legacy ? [{ saved_at: st.legacy.at, bytes: st.legacy.bytes }] : []]; throw new Error('?'); }, async execute(sql, [k, at, bytes]) { st.rows[k] = { at, bytes: Buffer.from(bytes) }; return [{}]; }, async getConnection() { return { release() {} }; }, async end() {} }) }; };
+const fake = () => { const st = { rows: {}, legacy: null }; return { st, createPool: () => ({ async query(sql, a) { if (/CREATE TABLE/.test(sql)) return [[]]; if (/FROM markaz_snapshots/.test(sql)) { const r = st.rows[a[0]]; return [r ? [{ saved_at: r.at, bytes: r.bytes }] : []]; } if (/FROM markaz_snapshot WHERE/.test(sql)) return [st.legacy ? [{ saved_at: st.legacy.at, bytes: st.legacy.bytes }] : []]; throw new Error('?'); }, async execute(sql, a) { if (/SELECT \?, saved_at, bytes FROM/.test(sql)) { const [nk, ck, before] = a; const r = st.rows[ck]; if (r && r.at < before) st.rows[nk] = { at: r.at, bytes: Buffer.from(r.bytes) }; return [{}]; } const [k, at, bytes] = a; st.rows[k] = { at, bytes: Buffer.from(bytes) }; return [{}]; }, async getConnection() { return { release() {} }; }, async end() {} }) }; };
 const env = { DB_HOST: 'h', DB_PORT: '3306', DB_USER: 'u', DB_PASSWORD: 'p', DB_NAME: 'd' };
 (async () => {
   const key = crypto.randomBytes(32).toString('hex'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mz-')); const d = fake();
@@ -32,5 +32,52 @@ const env = { DB_HOST: 'h', DB_PORT: '3306', DB_USER: 'u', DB_PASSWORD: 'p', DB_
     p = await openMysql(env, mk((ssl) => !ssl)); assert.equal(p.mode, 'plain');
     p = await openMysql(env, mk(() => false)); assert.equal(p.enabled, false); assert.match(p.reason, /PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED/); });
   await t('unreadable MySQL copy disables backup instead of silently starting empty', async () => { const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'mz-')); const bad = { createPool: () => ({ async query(sql) { if (/CREATE/.test(sql)) return [[]]; throw Object.assign(new Error('x'), { code: 'ECONNRESET' }); }, async getConnection() { return { release() {} }; }, async end() {} }) }; const r = await prepare(dir2, env, bad); assert.equal(r.persist, null); assert.ok(r.failed); });
+  // ---- the "published app restart wiped my changes" family: two running copies sharing one MySQL backup, stale disks ----
+  const mkdb = (dd, name, val) => { const st = Store(path.join(dd, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); st.createAdmin('boss', 'Str0ng-Passw0rd!', 'owner'); st.putSection('daily_message', { ur: val, en: val }, 'boss'); return st; };
+  const dm = (dd) => { const st = Store(path.join(dd, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); const v = st.getDraft().daily_message.en; st.close(); return v; };
+  await t('stale copy cannot overwrite newer data: app B (older disk) is refused when app A saved after it', async () => {
+    const d1 = fake(), e = { ...env, PUBLIC_URL: 'https://same.example' }, dA = fs.mkdtempSync(path.join(os.tmpdir(), 'mzA-')), dB = fs.mkdtempSync(path.join(os.tmpdir(), 'mzB-'));
+    let a = await prepare(dA, e, d1); const sa = mkdb(dA, 'a', 'V1'); let sn = startSnapshots(sa, a.persist, dA, { every: 1e9, synced: a.synced, log() {} }); await sn.now(); // A saved V1
+    let b = await prepare(dB, e, d1); assert.match(b.note, /restored/); const sb = Store(path.join(dB, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); // B starts from V1
+    const snB = startSnapshots(sb, b.persist, dB, { every: 1e9, synced: b.synced, log() {} });
+    sa.putSection('daily_message', { ur: 'V2', en: 'V2' }, 'boss'); await sn.now(); assert.equal(sn.info.error, ''); // A saves V2 (newer)
+    sb.putSection('daily_message', { ur: 'STALE', en: 'STALE' }, 'boss'); await snB.now(); // B tries to save its own stale state
+    assert.equal(snB.info.conflict, true); assert.match(snB.info.error, /NOT SAVED/);
+    const left = await b.persist.load(); const chk = fs.mkdtempSync(path.join(os.tmpdir(), 'mzC-')); fs.writeFileSync(path.join(chk, 'markaz.db'), left.bytes); assert.equal(dm(chk), 'V2', 'the backup still holds A\'s V2'); sa.close(); sb.close(); });
+  await t('restart of an app with an OLDER disk loads the newer MySQL copy and keeps the old file aside', async () => {
+    const d1 = fake(), e = { ...env, PUBLIC_URL: 'https://same2.example' }, dA = fs.mkdtempSync(path.join(os.tmpdir(), 'mzA-')), dB = fs.mkdtempSync(path.join(os.tmpdir(), 'mzB-'));
+    let a = await prepare(dA, e, d1); const sa = mkdb(dA, 'a', 'V1'); const sn = startSnapshots(sa, a.persist, dA, { every: 1e9, synced: a.synced, log() {} }); await sn.now();
+    const b = await prepare(dB, e, d1); const sb = Store(path.join(dB, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); sb.close(); // B = V1 disk
+    await new Promise((r) => setTimeout(r, 15)); sa.putSection('daily_message', { ur: 'V2', en: 'V2' }, 'boss'); await sn.now(); sa.close();
+    const b2 = await prepare(dB, e, d1); assert.match(b2.note, /newer than this server/); assert.match(b2.note, /before-restore/); assert.equal(dm(dB), 'V2');
+    assert.ok(fs.readdirSync(dB).some((f) => /before-restore.*\.bak$/.test(f))); });
+  await t('upgrade case: disk with no sync record that is NEWER than the MySQL copy is kept (not replaced)', async () => {
+    const d1 = fake(), e = { ...env, PUBLIC_URL: 'https://same3.example' }, dA = fs.mkdtempSync(path.join(os.tmpdir(), 'mzA-'));
+    const p = await openMysql(e, d1); await p.save(Buffer.from('OLD-COPY-NOT-A-DB')); d1.st.rows[p.key].at = Date.now() - 3600000; // an hour-old copy
+    const s0 = mkdb(dA, 'a', 'LOCAL-NEW'); s0.close(); const r = await prepare(dA, e, d1); assert.doesNotMatch(r.note, /restored/); assert.equal(dm(dA), 'LOCAL-NEW');
+    const s1 = Store(path.join(dA, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); const sn = startSnapshots(s1, r.persist, dA, { every: 1e9, synced: r.synced, log() {} }); await sn.now(); assert.equal(sn.info.error, ''); assert.ok((await p.load()).bytes.length > 1000); s1.close(); });
+  await t('upgrade case: disk with no sync record is kept even if older (cannot be told apart safely); SNAPSHOT_RESTORE=latest loads the MySQL copy and keeps the file aside', async () => {
+    const d1 = fake(), e = { ...env, PUBLIC_URL: 'https://same4.example' }, dA = fs.mkdtempSync(path.join(os.tmpdir(), 'mzA-')), dB = fs.mkdtempSync(path.join(os.tmpdir(), 'mzB-'));
+    const s0 = mkdb(dB, 'b', 'OLD-DISK'); s0.close();
+    const a = await prepare(dA, e, d1); const sa = mkdb(dA, 'a', 'NEWER-COPY'); const sn = startSnapshots(sa, a.persist, dA, { every: 1e9, synced: a.synced, log() {} }); await sn.now(); sa.close();
+    let r = await prepare(dB, e, d1); assert.match(r.note, /Kept this server's own database/); assert.equal(dm(dB), 'OLD-DISK');
+    fs.rmSync(path.join(dB, 'markaz.sync'), { force: true }); r = await prepare(dB, { ...e, SNAPSHOT_RESTORE: 'latest' }, d1); assert.match(r.note, /latest MySQL copy/); assert.equal(dm(dB), 'NEWER-COPY'); assert.ok(fs.readdirSync(dB).some((f) => /before-restore.*\.bak$/.test(f))); });
+  await t('older restore point: after a quiet period the previous copy is kept as "~prev" and SNAPSHOT_RESTORE=prev loads it', async () => {
+    const d1 = fake(), e = { ...env, PUBLIC_URL: 'https://same5.example' }, dA = fs.mkdtempSync(path.join(os.tmpdir(), 'mzA-')), dB = fs.mkdtempSync(path.join(os.tmpdir(), 'mzB-'));
+    const a = await prepare(dA, e, d1); const sa = mkdb(dA, 'a', 'GOOD'); const sn = startSnapshots(sa, a.persist, dA, { every: 1e9, synced: a.synced, log() {} }); await sn.now();
+    d1.st.rows[a.persist.key].at = Date.now() - 1800000; /* the GOOD copy is now 30 min old */ sn.info.savedAt = 0; await (async () => { /* pretend same process: refresh what it believes */ })();
+    const sync = JSON.parse(fs.readFileSync(path.join(dA, 'markaz.sync'), 'utf8')); sync.savedAt = d1.st.rows[a.persist.key].at; fs.writeFileSync(path.join(dA, 'markaz.sync'), JSON.stringify(sync));
+    const sn2 = startSnapshots(sa, a.persist, dA, { every: 1e9, synced: sync.savedAt, log() {} }); sa.putSection('daily_message', { ur: 'BAD', en: 'BAD' }, 'boss'); await sn2.now(); assert.equal(sn2.info.error, ''); sa.close();
+    assert.ok(d1.st.rows[a.persist.key + '~prev'], 'previous copy kept');
+    const r = await prepare(dB, { ...e, SNAPSHOT_RESTORE: 'prev' }, d1); assert.match(r.note, /OLDER restore point/); assert.equal(dm(dB), 'GOOD'); });
+  await t('a damaged database copy is never uploaded: valid copy passes, truncated / garbage / missing-table copies are refused', async () => {
+    const { verifySnapshot } = require('../src/persist'); const dd = fs.mkdtempSync(path.join(os.tmpdir(), 'mzV-')), f = path.join(dd, 'a.db'); const st = mkdb(dd, 'a', 'OK'); st.db.exec(`VACUUM INTO '${path.join(dd, 'copy.db')}'`); st.close();
+    assert.equal(verifySnapshot(path.join(dd, 'copy.db')), ''); const good = fs.readFileSync(path.join(dd, 'copy.db'));
+    fs.writeFileSync(f, good.subarray(0, Math.floor(good.length / 2))); assert.notEqual(verifySnapshot(f), ''); fs.writeFileSync(f, crypto.randomBytes(5000)); assert.notEqual(verifySnapshot(f), '');
+    const { DatabaseSync } = require('node:sqlite'); const x = new DatabaseSync(f.replace('a.db', 'b.db')); x.exec('CREATE TABLE junk(a)'); x.close(); assert.match(verifySnapshot(f.replace('a.db', 'b.db')), /table missing/); assert.notEqual(verifySnapshot(path.join(dd, 'nope.db')), ''); });
+  await t('snapshot saver: a copy that fails its check leaves the existing MySQL backup untouched', async () => {
+    const d1 = fake(), e = { ...env, PUBLIC_URL: 'https://same6.example' }, dA = fs.mkdtempSync(path.join(os.tmpdir(), 'mzA-')); const a = await prepare(dA, e, d1); const sa = mkdb(dA, 'a', 'GOODCOPY'); const sn = startSnapshots(sa, a.persist, dA, { every: 1e9, synced: a.synced, log() {} }); await sn.now(); assert.equal(sn.info.error, ''); const goodLen = d1.st.rows[a.persist.key].bytes.length;
+    const real = sa.db.exec.bind(sa.db); const fakeStore = { db: { prepare: (q) => sa.db.prepare(q), exec: (q) => { if (/VACUUM INTO/.test(q)) fs.writeFileSync(path.join(dA, 'snapshot.tmp'), crypto.randomBytes(3000)); else real(q); } } }; sa.putSection('daily_message', { ur: 'x', en: 'x' }, 'boss');
+    const sn2 = startSnapshots(fakeStore, a.persist, dA, { every: 1e9, synced: sn.info.savedAt, log() {} }); sn2.info.error = ''; await sn2.now(); assert.match(sn2.info.error, /failed its own check/); assert.equal(d1.st.rows[a.persist.key].bytes.length, goodLen); sa.close(); });
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();

@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS email_log(id INTEGER PRIMARY KEY AUTOINCREMENT, at IN
 CREATE INDEX IF NOT EXISTS ix_sessions_admin ON sessions(admin_id); CREATE INDEX IF NOT EXISTS ix_sessions_exp ON sessions(expires);
 CREATE INDEX IF NOT EXISTS ix_accsess_acc ON account_sessions(account_id); CREATE INDEX IF NOT EXISTS ix_memdev_member ON member_devices(member_id);
 CREATE INDEX IF NOT EXISTS ix_acc_login ON accounts(last_login); CREATE INDEX IF NOT EXISTS ix_acc_created ON accounts(created_at); CREATE INDEX IF NOT EXISTS ix_acc_member ON accounts(member_id);
+CREATE TABLE IF NOT EXISTS draft_revisions(id INTEGER PRIMARY KEY AUTOINCREMENT, section TEXT NOT NULL, json TEXT NOT NULL, by TEXT, saved_at INTEGER NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_rev_sec ON draft_revisions(section, id);
+CREATE TABLE IF NOT EXISTS trash(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref TEXT, label TEXT, json TEXT NOT NULL, by TEXT, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_trash_at ON trash(at);
 CREATE INDEX IF NOT EXISTS ix_email_at ON email_log(at); CREATE INDEX IF NOT EXISTS ix_audit_at ON audit(at); CREATE INDEX IF NOT EXISTS ix_drafts_upd ON drafts(updated_at);`);
 
   { // roles: older databases only allow owner/publisher/editor; rebuild the admins table once (backup file first), keeping every row and id
@@ -121,7 +125,22 @@ function Store(file, { keyHex, baseUrl }) {
     // ---------- drafts ----------
     getDraft() { const o = {}; for (const r of q('SELECT * FROM drafts').all()) o[r.section] = JSON.parse(r.json); for (const n of C.NAMES) if (o[n] === undefined) o[n] = JSON.parse(JSON.stringify(C.DEFAULTS[n])); return o; },
     draftMeta() { const o = {}; for (const r of q('SELECT section,updated_by,updated_at FROM drafts').all()) o[r.section] = r; return o; },
-    putSection(name, value, by) { const v = C.clean(name, value); q('INSERT INTO drafts(section,json,updated_by,updated_at) VALUES(?,?,?,?) ON CONFLICT(section) DO UPDATE SET json=excluded.json,updated_by=excluded.updated_by,updated_at=excluded.updated_at').run(name, JSON.stringify(v), by, now()); return v; },
+    // Every save keeps the state it replaces as a "revision" (at most one per 5 minutes per section, 10 per section, 40 MB in total), so a wrong save can be undone.
+    putSection(name, value, by, opt = {}) { const v = C.clean(name, value), js = JSON.stringify(v);
+      return tx(() => {
+        const old = q('SELECT json,updated_by,updated_at FROM drafts WHERE section=?').get(name);
+        if (old && old.json !== js) {
+          const last = q('SELECT at FROM draft_revisions WHERE section=? ORDER BY id DESC LIMIT 1').get(name);
+          if (opt.force || !last || now() - last.at > 300000) {
+            q('INSERT INTO draft_revisions(section,json,by,saved_at,at) VALUES(?,?,?,?,?)').run(name, old.json, old.updated_by || '', old.updated_at, now());
+            q('DELETE FROM draft_revisions WHERE section=? AND id NOT IN (SELECT id FROM draft_revisions WHERE section=? ORDER BY id DESC LIMIT 10)').run(name, name);
+            let tot = q('SELECT coalesce(sum(length(json)),0) n FROM draft_revisions').get().n;
+            while (tot > 40e6) { const o = q('SELECT id,length(json) n FROM draft_revisions ORDER BY id LIMIT 1').get(); if (!o) break; q('DELETE FROM draft_revisions WHERE id=?').run(o.id); tot -= o.n; }
+          }
+        }
+        q('INSERT INTO drafts(section,json,updated_by,updated_at) VALUES(?,?,?,?) ON CONFLICT(section) DO UPDATE SET json=excluded.json,updated_by=excluded.updated_by,updated_at=excluded.updated_at').run(name, js, by, now()); return v; }); },
+    revisions(name) { return q('SELECT id,by,saved_at,at,length(json) bytes,json FROM draft_revisions WHERE section=? ORDER BY id DESC').all(name).map((r) => { let n = null; try { const j = JSON.parse(r.json); n = Array.isArray(j) ? j.length : (j && typeof j === 'object' ? Object.keys(j).length : null); } catch {} return { id: r.id, by: r.by, saved_at: r.saved_at, at: r.at, bytes: r.bytes, items: n }; }); },
+    restoreRevision(name, id, by) { const r = q('SELECT json FROM draft_revisions WHERE id=? AND section=?').get(Number(id) || 0, name); if (!r) throw new C.VErr('That earlier version no longer exists'); return S.putSection(name, JSON.parse(r.json), by, { force: true }); },
     seedIfEmpty(obj, by = 'seed') { if (q('SELECT count(*) c FROM drafts').get().c || q('SELECT count(*) c FROM versions').get().c) return false; tx(() => { for (const n of C.NAMES) if (obj[n] !== undefined) S.putSection(n, obj[n], by); }); return true; },
     importAll(obj, by) { tx(() => { for (const n of C.NAMES) if (obj[n] !== undefined) S.putSection(n, obj[n], by); }); },
     // ---------- publish ----------
@@ -149,7 +168,26 @@ function Store(file, { keyHex, baseUrl }) {
     listMembers: () => q('SELECT m.*, (SELECT count(*) FROM member_devices d WHERE d.member_id=m.id) AS devices, (SELECT email FROM accounts a WHERE a.id=m.account_id) AS claimed_by FROM members m WHERE m.auto=0 ORDER BY m.id DESC').all(),
     patchMember(id, o) { const cur = S.memberById(id); if (!cur) throw new C.VErr('No such member'); const v = S.memberClean(o || {}, cur);
       q('UPDATE members SET name=?,phone=?,note=?,status=?,expires_at=?,max_devices=? WHERE id=?').run(v.name, v.phone, v.note, v.status, v.expires_at, v.max_devices, id); if (v.status === 'disabled') q('DELETE FROM member_devices WHERE member_id=?').run(id); return S.memberById(id); },
-    deleteMember: (id) => q('DELETE FROM members WHERE id=?').run(id).changes,
+    // ---- recycle bin: deleting an account / premium code / image first keeps a copy for 90 days, restorable by the owner ----
+    trashPut(kind, ref, label, obj, by) { q('INSERT INTO trash(kind,ref,label,json,by,at) VALUES(?,?,?,?,?,?)').run(kind, String(ref), String(label || '').slice(0, 200), JSON.stringify(obj), by || 'system', now()); q('DELETE FROM trash WHERE at<?').run(now() - 90 * 864e5); },
+    trashList() { return q('SELECT id,kind,ref,label,by,at,length(json) bytes FROM trash ORDER BY id DESC LIMIT 500').all(); },
+    trashRestore(id, by) { return tx(() => {
+      const t = q('SELECT * FROM trash WHERE id=?').get(Number(id) || 0); if (!t) throw new C.VErr('Not in the recycle bin (already restored or older than 90 days)'); const o = JSON.parse(t.json);
+      const cols = (tbl) => db.prepare(`PRAGMA table_info(${tbl})`).all().map((c) => c.name);
+      const ins = (tbl, row) => { const cs = cols(tbl).filter((c) => row[c] !== undefined); q(`INSERT INTO ${tbl}(${cs.join(',')}) VALUES(${cs.map(() => '?').join(',')})`).run(...cs.map((c) => (row[c] !== null && typeof row[c] === 'object' && row[c].__b64 !== undefined ? Buffer.from(row[c].__b64, 'base64') : row[c]))); };
+      if (t.kind === 'account') {
+        if (q('SELECT 1 FROM accounts WHERE email=? COLLATE NOCASE').get(o.account.email)) throw new C.VErr('An account with this e-mail exists now, so this one cannot be restored');
+        let a = { ...o.account }; if (q('SELECT 1 FROM accounts WHERE id=?').get(a.id)) delete a.id;
+        if (o.member) { const m = { ...o.member }; if (q('SELECT 1 FROM members WHERE code=? COLLATE NOCASE').get(m.code)) { a.member_id = null; } else { if (q('SELECT 1 FROM members WHERE id=?').get(m.id)) delete m.id; ins('members', m); a.member_id = q('SELECT id FROM members WHERE code=? COLLATE NOCASE').get(m.code).id; } }
+        else if (a.member_id && !q('SELECT 1 FROM members WHERE id=?').get(a.member_id)) a.member_id = null;
+        ins('accounts', a); const nid = q('SELECT id FROM accounts WHERE email=? COLLATE NOCASE').get(a.email).id; if (a.member_id) q('UPDATE members SET account_id=? WHERE id=? AND account_id IS NULL').run(nid, a.member_id);
+      } else if (t.kind === 'member') {
+        if (q('SELECT 1 FROM members WHERE code=? COLLATE NOCASE').get(o.code)) throw new C.VErr('A premium code with this value exists now'); const m = { ...o, account_id: null }; if (q('SELECT 1 FROM members WHERE id=?').get(m.id)) delete m.id; ins('members', m);
+      } else if (t.kind === 'media') {
+        if (q('SELECT 1 FROM media WHERE name=?').get(o.name)) throw new C.VErr('An image with this name exists now'); ins('media', { ...o, data: { __b64: o.data64 } });
+      } else throw new C.VErr('Unknown item type');
+      q('DELETE FROM trash WHERE id=?').run(t.id); return { kind: t.kind, label: t.label }; }); },
+    deleteMember(id, by) { return tx(() => { const m = q('SELECT * FROM members WHERE id=?').get(id); if (!m) return 0; S.trashPut('member', m.code, `${m.name || ''} ${m.code}`.trim(), m, by); return q('DELETE FROM members WHERE id=?').run(id).changes; }); },
     resetDevices: (id) => q('DELETE FROM member_devices WHERE member_id=?').run(id).changes,
     memberOk: (m) => !!m && m.status === 'active' && (!m.expires_at || m.expires_at > now()),
     activate(code, device, ip) {
@@ -209,14 +247,14 @@ function Store(file, { keyHex, baseUrl }) {
     patchAccount(id, o) { const a = S.accountById(id); if (!a) throw new C.VErr('No such account'); const name = o.name !== undefined ? S.accTxt(o.name, 80, 'Name') : a.name, phone = o.phone !== undefined ? S.accTxt(o.phone, 30, 'Phone') : a.phone, note = o.note !== undefined ? S.accTxt(o.note, 300, 'Note') : a.note;
       const md = o.max_devices !== undefined ? Number(o.max_devices) : a.max_devices; if (!Number.isInteger(md) || md < 1 || md > 10) throw new C.VErr('Devices: a whole number from 1 to 10'); const st = o.status !== undefined ? o.status : a.status; if (!['active', 'blocked'].includes(st)) throw new C.VErr('Status: active or blocked');
       q('UPDATE accounts SET name=?,phone=?,note=?,max_devices=?,status=? WHERE id=?').run(name, phone, note, md, st, id); if (st === 'blocked') S.resetAccountDevices(id); return S.accountById(id); },
-    deleteAccount(id) { return tx(() => { const a = S.accountById(id); if (!a) return 0; if (a.member_id) { const m = S.memberById(a.member_id); if (m && m.auto) q('DELETE FROM members WHERE id=?').run(m.id); else if (m) q('UPDATE members SET account_id=NULL WHERE id=?').run(m.id); } return q('DELETE FROM accounts WHERE id=?').run(id).changes; }); },
+    deleteAccount(id, by) { return tx(() => { const a = S.accountById(id); if (!a) return 0; let memRow = null; if (a.member_id) { const m = S.memberById(a.member_id); if (m && m.auto) memRow = q('SELECT * FROM members WHERE id=?').get(m.id); if (m && m.auto) q('DELETE FROM members WHERE id=?').run(m.id); else if (m) q('UPDATE members SET account_id=NULL WHERE id=?').run(m.id); } S.trashPut('account', a.email, `${a.name || ''} ${a.email}`.trim(), { account: q('SELECT * FROM accounts WHERE id=?').get(id), member: memRow }, by || 'user'); return q('DELETE FROM accounts WHERE id=?').run(id).changes; }); },
     listAccounts(search) { const rows = q('SELECT a.id,a.email,a.name,a.phone,a.verified,a.status,a.member_id,a.max_devices,a.note,a.created_at,a.last_login,(SELECT count(*) FROM account_sessions s WHERE s.account_id=a.id) AS devices FROM accounts a ORDER BY a.id DESC').all();
       const t = String(search || '').trim().toLowerCase(); return rows.map((a) => { const m = S.accountMember(a); return { ...a, premium: !!(m && S.memberOk(m)), premium_until: m ? m.expires_at : null, code: m && !m.auto ? m.code : '' }; }).filter((a) => !t || [a.email, a.name, a.phone, a.code].join(' ').toLowerCase().includes(t)); },
     // ---------- media ----------
     addMedia(name, mime, buf, orig, by) { q('INSERT INTO media(name,mime,size,orig,data,uploaded_by,at) VALUES(?,?,?,?,?,?,?)').run(name, mime, buf.length, String(orig || '').slice(0, 100), buf, by, now()); },
     getMedia: (name) => q('SELECT name,mime,size,data FROM media WHERE name=?').get(name),
     listMedia: () => q('SELECT name,mime,size,orig,uploaded_by,at FROM media ORDER BY at DESC').all(),
-    delMedia: (name) => q('DELETE FROM media WHERE name=?').run(name).changes,
+    delMedia(name, by) { return tx(() => { const m = q('SELECT * FROM media WHERE name=?').get(name); if (!m) return 0; const { data, ...rest } = m; S.trashPut('media', name, m.orig || name, { ...rest, data64: Buffer.from(data).toString('base64') }, by); return q('DELETE FROM media WHERE name=?').run(name).changes; }); },
     mediaTotal: () => q('SELECT COALESCE(sum(size),0) s FROM media').get().s,
     close() { db.close(); },
   };

@@ -27,7 +27,14 @@ async function openMysql(env = process.env, driver) {
         async load() { let [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshots WHERE k = ?', [key]);
           if (!r || !r[0]) { try { [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshot WHERE id = 1'); } catch { r = []; } } // copy made by the first version of this feature
           return r && r[0] ? { savedAt: Number(r[0].saved_at), bytes: Buffer.from(r[0].bytes) } : null; },
-        async save(buf) { await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) VALUES (?, ?, ?)', [key, Date.now(), buf]); },
+        async peek() { const [r] = await pool.query('SELECT saved_at FROM markaz_snapshots WHERE k = ?', [key]); return r && r[0] ? Number(r[0].saved_at) : 0; },
+        async loadPrev() { const [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshots WHERE k = ?', [key + '~prev']); return r && r[0] ? { savedAt: Number(r[0].saved_at), bytes: Buffer.from(r[0].bytes) } : null; },
+        // Keeps one older restore point: before the current copy is replaced, a copy that is at least 10 minutes old is moved to "<key>~prev".
+        async save(buf) { const now = Date.now(); try { await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) SELECT ?, saved_at, bytes FROM markaz_snapshots WHERE k = ? AND saved_at < ?', [key + '~prev', key, now - 600000]); } catch {}
+          await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) VALUES (?, ?, ?)', [key, now, buf]); return now; },
+        // The encryption key of the stored 2-step secrets is kept next to the data copy so a restore can never produce unreadable secrets. Never overwritten.
+        async loadKey() { await pool.query('CREATE TABLE IF NOT EXISTS markaz_keys (k VARCHAR(32) NOT NULL PRIMARY KEY, kv VARCHAR(128) NOT NULL)'); const [r] = await pool.query('SELECT kv FROM markaz_keys WHERE k = ?', [key]); return r && r[0] ? String(r[0].kv) : null; },
+        async saveKey(hex) { await pool.query('CREATE TABLE IF NOT EXISTS markaz_keys (k VARCHAR(32) NOT NULL PRIMARY KEY, kv VARCHAR(128) NOT NULL)'); await pool.execute('INSERT IGNORE INTO markaz_keys (k, kv) VALUES (?, ?)', [key, hex]); },
         async close() { try { await pool.end(); } catch {} },
       };
     } catch (e) { lastErr = e; try { pool && await pool.end(); } catch {} }
@@ -35,28 +42,58 @@ async function openMysql(env = process.env, driver) {
   return { enabled: false, reason: 'could not connect: ' + (lastErr && (lastErr.code || lastErr.message)) };
 }
 
-// Before the database file is opened: if the file is missing (fresh deploy) and MySQL holds a copy, restore it.
+// The small file next to the database that remembers which MySQL copy this disk is in step with.
+const syncFile = (dataDir) => path.join(dataDir, 'markaz.sync');
+const readSync = (dataDir) => { try { const j = JSON.parse(fs.readFileSync(syncFile(dataDir), 'utf8')); return Number(j.savedAt) || 0; } catch { return -1; } }; // -1 = no record
+const writeSync = (dataDir, savedAt) => { try { fs.writeFileSync(syncFile(dataDir), JSON.stringify({ savedAt })); } catch {} };
+
+// Before the database file is opened.
+//  - file missing (fresh deploy): restore the MySQL copy;
+//  - file present but the MySQL copy is NEWER than what this disk last saved/restored (another running copy, e.g. preview/live sharing one backup, saved after us):
+//    keep the old file aside as markaz.db.before-restore-<time>.bak and load the newer copy, so a stale disk can never overwrite newer data;
+//  - SNAPSHOT_RESTORE=prev: emergency lever, loads the older restore point instead.
 async function prepare(dataDir, env = process.env, driver) {
   const db = path.join(dataDir, 'markaz.db'); const p = await openMysql(env, driver);
   if (!p.enabled) return { persist: null, note: 'MySQL backup is OFF (' + p.reason + '): data lives on this server\'s disk only.' };
-  let note = 'MySQL backup is ON, connection: ' + p.mode + ' [copy name ' + p.key + '].';
-  if (!fs.existsSync(db)) {
-    let snap = null; try { snap = await p.load(); } catch (e) { return { persist: null, note: 'MySQL backup could not be read (' + (e.code || e.message) + '); starting with an empty database is NOT safe, so backup is disabled.', failed: true }; }
-    if (snap) { for (const x of ['', '-wal', '-shm']) fs.rmSync(db + x, { force: true }); fs.writeFileSync(db, snap.bytes, { mode: 0o600 }); note += ` Database restored from the copy saved ${new Date(snap.savedAt).toISOString()}.`; }
-    else note += ' No saved copy yet.';
+  let note = 'MySQL backup is ON, connection: ' + p.mode + ' [copy name ' + p.key + '].'; let synced = readSync(dataDir), conflict = '';
+  const restore = (snap, why) => { for (const x of ['', '-wal', '-shm']) fs.rmSync(db + x, { force: true }); fs.writeFileSync(db, snap.bytes, { mode: 0o600 }); synced = snap.savedAt; writeSync(dataDir, snap.savedAt); note += ` Database restored ${why} (copy saved ${new Date(snap.savedAt).toISOString()}).`; };
+  const setAside = () => { const stamp = new Date().toISOString().replace(/[:.]/g, '-'), keep = db + '.before-restore-' + stamp + '.bak'; try { fs.copyFileSync(db, keep); for (const x of ['-wal', '-shm']) if (fs.existsSync(db + x)) fs.copyFileSync(db + x, keep + x); } catch {} return keep; };
+  let snap = null;
+  try { snap = env.SNAPSHOT_RESTORE === 'prev' ? await p.loadPrev() : await p.load(); }
+  catch (e) { if (!fs.existsSync(db)) return { persist: null, note: 'MySQL backup could not be read (' + (e.code || e.message) + '); starting with an empty database is NOT safe, so backup is disabled.', failed: true }; note += ' (MySQL copy could not be read just now: ' + (e.code || e.message) + ')'; }
+  if (!fs.existsSync(db)) { if (snap) restore(snap, env.SNAPSHOT_RESTORE === 'prev' ? 'from the OLDER restore point (SNAPSHOT_RESTORE=prev)' : 'because this server had no database file'); else note += ' No saved copy yet.'; }
+  else if (snap) {
+    let mt = 0; for (const x of ['', '-wal']) { try { mt = Math.max(mt, fs.statSync(db + x).mtimeMs); } catch {} }
+    const forced = env.SNAPSHOT_RESTORE === 'prev' || env.SNAPSHOT_RESTORE === 'latest';
+    const copyIsNewer = forced || (synced >= 0 && snap.savedAt > synced); // only with a record of our own last sync can "newer" be told apart safely
+    if (copyIsNewer) { const keep = setAside(); restore(snap, env.SNAPSHOT_RESTORE === 'prev' ? 'from the OLDER restore point (SNAPSHOT_RESTORE=prev)' : forced ? 'from the latest MySQL copy (SNAPSHOT_RESTORE=latest)' : 'because the MySQL copy was newer than this server\'s file'); note += ' The previous local file was kept as ' + path.basename(keep) + '.'; conflict = 'newer-copy'; }
+    else if (synced < 0) { synced = snap.savedAt; writeSync(dataDir, synced); note += ` Kept this server's own database file (no sync record yet); the MySQL copy from ${new Date(snap.savedAt).toISOString()} will be replaced by it on the next save. If this server's data looks OLD, set SNAPSHOT_RESTORE=latest once, restart, then remove it.`; }
   }
-  return { persist: p, note };
+  return { persist: p, note, synced, conflict };
+}
+
+// A copy is only uploaded if it opens, passes SQLite's own integrity check and still has the core tables, so a damaged database can never replace a good backup.
+function verifySnapshot(file) {
+  let d; try { d = new (require('node:sqlite').DatabaseSync)(file, { readOnly: true }); const ic = d.prepare('PRAGMA integrity_check').all().map((r) => Object.values(r)[0]); if (ic.length !== 1 || ic[0] !== 'ok') return 'integrity_check: ' + ic.slice(0, 2).join('; ');
+    for (const t of ['admins', 'drafts', 'versions', 'audit']) if (!d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t)) return 'table missing: ' + t; return ''; }
+  catch (e) { return 'cannot open: ' + String(e.message).slice(0, 80); } finally { try { d && d.close(); } catch {} }
 }
 
 // After the store is open: save a consistent copy whenever something changed (checked every few seconds).
-function startSnapshots(store, persist, dataDir, { every = 15000, log = console.log } = {}) {
-  const tmp = path.join(dataDir, 'snapshot.tmp'); let last = -1, busy = false, timer; const info = { savedAt: 0, bytes: 0, error: '' };
+function startSnapshots(store, persist, dataDir, { every = 15000, log = console.log, synced } = {}) {
+  const tmp = path.join(dataDir, 'snapshot.tmp'); let last = -1, busy = false, timer; const info = { savedAt: 0, bytes: 0, error: '', conflict: false };
+  let mine = synced === undefined ? Math.max(readSync(dataDir), 0) : Math.max(synced, 0); // savedAt of the MySQL copy this process last wrote or loaded
   const once = async (force) => {
     if (busy) return; const tc = Number(store.db.prepare('SELECT total_changes() AS n').get().n); if (!force && tc === last) return; busy = true;
-    try { fs.rmSync(tmp, { force: true }); store.db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`); const buf = fs.readFileSync(tmp); fs.rmSync(tmp, { force: true }); await persist.save(buf); last = tc; info.savedAt = Date.now(); info.bytes = buf.length; info.error = ''; }
-    catch (e) { info.error = String(e.code || e.message); log('MySQL backup failed: ' + info.error); } finally { busy = false; }
+    try {
+      const cur = await persist.peek(); // has another running copy saved to the same backup since we did?
+      if (cur && cur > mine) { info.conflict = true; info.error = 'NOT SAVED: another running copy (preview/live?) saved to the same MySQL backup after this one. This copy refused to overwrite it. Restart this app to load the newer data, and give preview and live different PUBLIC_URL (or SNAPSHOT_KEY) values.'; log('MySQL backup: ' + info.error); return; }
+      fs.rmSync(tmp, { force: true }); store.db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`); const bad = verifySnapshot(tmp); if (bad) { fs.rmSync(tmp, { force: true }); info.error = 'NOT SAVED: the copy failed its own check (' + bad + '). The existing backup was left untouched.'; log('MySQL backup: ' + info.error); return; }
+      const buf = fs.readFileSync(tmp); fs.rmSync(tmp, { force: true });
+      const at = await persist.save(buf); mine = Number(at) || Date.now(); writeSync(dataDir, mine); last = tc; info.savedAt = mine; info.bytes = buf.length; info.error = ''; info.conflict = false;
+    } catch (e) { info.error = String(e.code || e.message); log('MySQL backup failed: ' + info.error); } finally { busy = false; }
   };
   timer = setInterval(() => once(false), every); timer.unref();
   return { now: () => once(true), stop: () => clearInterval(timer), info };
 }
-module.exports = { prepare, startSnapshots, openMysql, cfgFrom };
+module.exports = { verifySnapshot, prepare, startSnapshots, openMysql, cfgFrom };

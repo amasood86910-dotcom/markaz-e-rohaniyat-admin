@@ -178,6 +178,10 @@ function createServer(store, opts = {}) {
     // lost-update guard: the page says which version of this section it opened; if another tab / admin saved since, refuse instead of silently overwriting
     if (b.base !== undefined && Number(b.base) !== (((store.draftMeta()[c.p.section]) || {}).updated_at || 0)) throw new HttpErr(409, 'This section was changed in another tab or by another admin after you opened it. Nothing was overwritten. Reload the page to see the latest, then make your change again.');
     const v = store.putSection(c.p.section, b.value, c.s.username); store.audit(c.s.username, 'draft.save', c.p.section, c.ip); c.send(200, { value: v, status: store.status(), updated_at: ((store.draftMeta()[c.p.section]) || {}).updated_at || 0 }); });
+  R('GET', '/api/draft/:section/revisions', 'editor', (c) => { if (!C.NAMES.includes(c.p.section)) throw new HttpErr(404, 'Unknown section'); c.send(200, { revisions: store.revisions(c.p.section) }); });
+  R('POST', '/api/draft/:section/restore', 'editor', async (c) => { if (!C.NAMES.includes(c.p.section)) throw new HttpErr(404, 'Unknown section'); const b = await readJson(c.req, 1000); const v = store.restoreRevision(c.p.section, b.id, c.s.username); store.audit(c.s.username, 'draft.restore', `${c.p.section} #${Number(b.id) || 0}`, c.ip); c.send(200, { value: v, status: store.status(), updated_at: ((store.draftMeta()[c.p.section]) || {}).updated_at || 0 }); });
+  R('GET', '/api/trash', 'owner', (c) => c.send(200, { items: store.trashList() }));
+  R('POST', '/api/trash/:id/restore', 'owner', (c) => { const r = store.trashRestore(c.p.id, c.s.username); store.audit(c.s.username, 'trash.restore', `${r.kind}: ${r.label}`, c.ip); c.send(200, { ok: true, ...r }); });
   R('GET', '/api/preview', 'editor', (c) => { try { c.send(200, store.preview()); } catch (e) { throw new HttpErr(400, e.message); } });
   R('POST', '/api/publish', 'publisher', async (c) => { const b = await readJson(c.req, 5000); let id; try { id = store.publish(c.s.username, b.note); } catch (e) { throw new HttpErr(400, 'Cannot publish: ' + e.message); }
     store.audit(c.s.username, 'publish', `v${id} ${String(b.note || '').slice(0, 100)}`, c.ip); c.send(200, { id, status: store.status() }); });
@@ -199,7 +203,7 @@ function createServer(store, opts = {}) {
     if (store.mediaTotal() + buf.length > 200 * 1024 * 1024) throw new HttpErr(400, 'Media storage is full');
     const name = crypto.randomBytes(16).toString('hex') + '.' + t[1]; store.addMedia(name, t[0], buf, b.name, c.s.username); store.audit(c.s.username, 'media.upload', name, c.ip); c.send(200, { name, url: '/media/' + name }); });
   R('DELETE', '/api/media/:name', 'publisher', (c) => { if (!/^[a-f0-9]{32}\.(jpg|png|webp)$/.test(c.p.name)) throw new HttpErr(400, 'Bad name'); const used = JSON.stringify(store.getDraft().gallery).includes(c.p.name); if (used) throw new HttpErr(409, 'This image is used in the gallery draft. Remove it from the gallery first.');
-    store.delMedia(c.p.name); store.audit(c.s.username, 'media.delete', c.p.name, c.ip); c.send(200, { ok: true }); });
+    store.delMedia(c.p.name, c.s.username); store.audit(c.s.username, 'media.delete', c.p.name, c.ip); c.send(200, { ok: true }); });
 
   // ---------- audio / video files ----------
   R('GET', '/api/files', 'editor', async (c) => { if (!files) return c.send(200, { enabled: false, files: [] }); c.send(200, { enabled: true, kind: files.kind, maxMb: MAXF / 1048576, totalMb: Math.round((await files.total()) / 1048576), capMb: MAXTOTAL / 1048576, files: (await files.list()).filter((x) => (c.url.searchParams.get('kind') === 'pdf') === (x.ext === 'pdf')).map((x) => ({ ...x, url: `/f/${x.id}.${x.ext}`, mime: F.KINDS[x.ext] })) }); });
@@ -232,7 +236,7 @@ function createServer(store, opts = {}) {
   R('POST', '/api/members', 'owner', async (c) => { const b = await readJson(c.req, 4000); const m = store.createMember(b); store.audit(c.s.username, 'member.create', `${m.code} ${m.name}`.trim(), c.ip); c.send(200, { member: m }); });
   R('PATCH', '/api/members/:id', 'owner', async (c) => { const t = mem(c); const b = await readJson(c.req, 4000); const m = store.patchMember(t.id, b); store.audit(c.s.username, 'member.update', `${t.code} ${JSON.stringify(b).slice(0, 150)}`, c.ip); c.send(200, { member: m }); });
   R('POST', '/api/members/:id/reset-devices', 'owner', (c) => { const t = mem(c); store.resetDevices(t.id); store.audit(c.s.username, 'member.reset', t.code, c.ip); c.send(200, { ok: true }); });
-  R('DELETE', '/api/members/:id', 'owner', (c) => { const t = mem(c); store.deleteMember(t.id); store.audit(c.s.username, 'member.delete', t.code, c.ip); c.send(200, { ok: true }); });
+  R('DELETE', '/api/members/:id', 'owner', (c) => { const t = mem(c); store.deleteMember(t.id, c.s.username); store.audit(c.s.username, 'member.delete', t.code, c.ip); c.send(200, { ok: true }); });
   // ---------- admin: user accounts ----------
   const acct = (c) => { const a = store.accountById(Number(c.p.id)); if (!a) throw new HttpErr(404, 'No such account'); return a; };
   R('POST', '/api/accounts/test-mail', 'owner', async (c) => { const b = await readJson(c.req, 500); if (!sendMail) throw new HttpErr(400, 'Email is OFF: neither SMTP_HOST nor MAIL_API is set in this app (Preview and Publish have separate secrets)'); if (limited('TM' + c.s.username, 5, 600000)) throw new HttpErr(429, 'Wait a few minutes');
@@ -246,7 +250,7 @@ function createServer(store, opts = {}) {
   R('POST', '/api/accounts/:id/reset-devices', 'owner', (c) => { const a = acct(c); store.resetAccountDevices(a.id); store.audit(c.s.username, 'account.devices.reset', a.email, c.ip); c.send(200, { ok: true }); });
   R('POST', '/api/accounts/:id/password', 'owner', async (c) => { const a = acct(c); const b = await readJson(c.req, 500); const pw = b.password ? String(b.password) : require('node:crypto').randomBytes(6).toString('base64url');
     store.accSetPassword(a.id, pw); store.markVerified(a.id); store.audit(c.s.username, 'account.password.admin', a.email, c.ip); c.send(200, { ok: true, password: pw }); });
-  R('DELETE', '/api/accounts/:id', 'owner', (c) => { const a = acct(c); store.deleteAccount(a.id); store.audit(c.s.username, 'account.delete.admin', a.email, c.ip); c.send(200, { ok: true }); });
+  R('DELETE', '/api/accounts/:id', 'owner', (c) => { const a = acct(c); store.deleteAccount(a.id, c.s.username); store.audit(c.s.username, 'account.delete.admin', a.email, c.ip); c.send(200, { ok: true }); });
   R('GET', '/api/users', 'owner', (c) => c.send(200, { users: store.listAdmins() }));
   R('POST', '/api/users', 'owner', async (c) => { const b = await readJson(c.req, 4000); const r = store.createAdmin(String(b.username || ''), String(b.password || ''), String(b.role || 'editor')); store.audit(c.s.username, 'user.create', `${b.username} (${b.role})`, c.ip); c.send(200, { id: r.id, note: 'The new user sees the 2-step setup secret at first login.' }); });
   R('PATCH', '/api/users/:id', 'owner', async (c) => { const id = Number(c.p.id), b = await readJson(c.req, 2000), t = store.adminById(id); if (!t) throw new HttpErr(404, 'No such user');
@@ -285,6 +289,7 @@ function createServer(store, opts = {}) {
       else { console.error('[error]', e && e.stack || e); send(res, 500, { error: 'Server error' }); }
     }
   };
-  return http.createServer(handler);
+  const srv = http.createServer(handler); srv.routeTable = routes.map(([m, re, role]) => ({ method: m, pattern: re.source, role })); // read-only list, used by the endpoint security test
+  return srv;
 }
 module.exports = { createServer };

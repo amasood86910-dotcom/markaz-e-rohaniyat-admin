@@ -184,7 +184,7 @@ function mediaPicker() { return new Promise(async (ok) => { const { media } = aw
 const perm = (p) => !!(me && me.perms && me.perms.includes(p));
 const ROLE_LABEL = { super_admin: 'Super Admin', admin: 'Admin', content_manager: 'Content Manager', editor: 'Editor', reviewer: 'Reviewer', support: 'Support Staff' };
 function shell(active, ...content) {
-  const groups = [['Overview', [['#/', 'Dashboard', 'read']]], ['Content', [['#/pdftext', 'Text & Bulk upload', 'edit'], ['#/images', 'Images', 'read'], ['#/files', 'Audio / Video', 'read'], ['#/versions', 'Versions', 'read']]], ['Users & premium', [['#/premium', 'Premium', 'premium'], ['#/accounts', 'Accounts', 'accounts'], ['#/members', 'Premium codes', 'accounts']]], ['Administration', [['#/users', 'Admin users & roles', 'users'], ['#/audit', 'Audit log', 'audit'], ['#/emaillog', 'Email log', 'audit']]], ['', [['#/account', 'My account', 'read']]]];
+  const groups = [['Overview', [['#/', 'Dashboard', 'read']]], ['Content', [['#/pdftext', 'Text & Bulk upload', 'edit'], ['#/images', 'Images', 'read'], ['#/files', 'Audio / Video', 'read'], ['#/versions', 'Versions', 'read']]], ['Users & premium', [['#/premium', 'Premium', 'premium'], ['#/accounts', 'Accounts', 'accounts'], ['#/members', 'Premium codes', 'accounts']]], ['Administration', [['#/users', 'Admin users & roles', 'users'], ['#/audit', 'Audit log', 'audit'], ['#/emaillog', 'Email log', 'audit'], ['#/trash', 'Recycle bin', 'accounts']]], ['', [['#/account', 'My account', 'read']]]];
   const tabs = groups.flatMap(([g, items]) => { const it = items.filter((x) => perm(x[2])); return it.length ? [...(g ? [['', g, 'label']] : []), ...it] : []; });
   $app.replaceChildren(h('header', { class: 'top' }, h('b', null, 'المصطفیٰ مرکزِ روحانیت · Admin'), h('span', { class: 'sp' }), h('span', null, `${me.username} (${ROLE_LABEL[me.role] || me.role})`), h('button', { class: 'sec2 sm', onclick: logout }, 'Sign out')),
     h('nav', { class: 'side' }, tabs.map(([href, t, k]) => k === 'label' ? h('span', { class: 'gl' }, t) : h('a', { href, class: active === href ? 'on' : '' }, t))), h('main', null, ...content));
@@ -248,7 +248,7 @@ async function editSection(name) {
   const body = sc.t === 'gallery' ? galleryEd(holder, 'v', mark) : field({ ...sc, label: '' }, holder, 'v', mark);
   const save = h('button', { onclick: async () => { try { const r = await api('PUT', '/api/draft/' + name, { value: holder.v }); status = r.status; dirty = false; st.textContent = 'Saved to draft ✔ (publish from Dashboard to send to the app)'; st.className = 'mu'; toast('Saved'); window.onbeforeunload = null; window.__pend = null; } catch (e) { toast(e.message, true); } } }, 'Save draft');
   window.onbeforeunload = () => (dirty ? 'Unsaved changes' : undefined);
-  shell('#/', h('p', null, h('a', { href: '#/' }, '← Dashboard')), h('div', { class: 'card' }, h('h2', null, sc.label), descFull(sc.en), faBtn, duBtn, body), h('div', { class: 'bar' }, save, st));
+  const histBox = h('div', null); const histBtn = h('button', { class: 'sm', onclick: () => showHistory(name, histBox, () => dirty) }, 'History'); shell('#/', h('p', null, h('a', { href: '#/' }, '← Dashboard')), h('div', { class: 'card' }, h('h2', null, sc.label), descFull(sc.en), faBtn, duBtn, body), histBox, h('div', { class: 'bar' }, save, histBtn, st));
 }
 
 // ---------- names of Allah / Prophet: normal editor + bulk paste ----------
@@ -577,6 +577,24 @@ async function pdfText() {
 }
 
 
+// Earlier versions of a section (every save keeps the state it replaced) - lets the editor undo a wrong save.
+async function showHistory(name, box, isDirty) {
+  try {
+    const r = await api('GET', '/api/draft/' + name + '/revisions'); const ts = (x) => new Date(x).toLocaleString();
+    box.replaceChildren(h('div', { class: 'card' }, h('h3', null, 'Earlier versions of this section'),
+      h('p', { class: 'mu' }, 'Each row is how this section looked BEFORE a round of edits (one per 5 minutes of work, the last 10 are kept). Restoring replaces the current draft; the current draft is itself kept here, so you can undo a restore.'),
+      r.revisions.length ? h('table', null, h('tr', null, ['Saved', 'By', 'Entries', ''].map((x) => h('th', null, x))), r.revisions.map((v) => h('tr', null, h('td', null, ts(v.saved_at)), h('td', null, v.by || ''), h('td', null, v.items === null ? '' : String(v.items)),
+        h('td', null, h('button', { class: 'sm', onclick: async () => { if (isDirty() && !confirm('Unsaved edits on this page will be lost. Continue?')) return; if (!confirm('Replace the current draft of this section with this earlier version?')) return; try { await api('POST', '/api/draft/' + name + '/restore', { id: v.id }); await loadDraft(); window.__pend = null; window.onbeforeunload = null; toast('Restored'); editSection(name); } catch (e) { alert(e.message); } } }, 'Restore'))))) : h('p', { class: 'mu' }, 'No earlier versions yet: they appear after a section has been changed and saved.')));
+  } catch (e) { box.replaceChildren(h('p', { class: 'bad' }, e.message)); }
+}
+async function trashPage() {
+  const r = await api('GET', '/api/trash'); const ts = (x) => new Date(x).toLocaleString(); const KIND = { account: 'User account', member: 'Premium code', media: 'Image' };
+  shell('#/trash', h('div', { class: 'card' }, h('h2', null, 'Recycle bin'),
+    h('p', { class: 'mu' }, 'Deleted user accounts, premium codes and images are kept here for 90 days. Restore brings the item back exactly as it was (accounts keep their password and premium). A restore is refused if the same e-mail / code / image name has been used again since.'),
+    r.items.length ? h('table', null, h('tr', null, ['Deleted', 'Type', 'Item', 'By', ''].map((x) => h('th', null, x))), r.items.map((x) => h('tr', null, h('td', null, ts(x.at)), h('td', null, KIND[x.kind] || x.kind), h('td', null, x.label || x.ref), h('td', null, x.by || ''),
+      h('td', null, h('button', { class: 'sm', onclick: async () => { try { await api('POST', '/api/trash/' + x.id + '/restore'); toast('Restored'); trashPage(); } catch (e) { alert(e.message); } } }, 'Restore'))))) : h('p', null, 'The recycle bin is empty.')));
+}
+
 async function emailLog() {
   const r = await api('GET', '/api/email-log'); const t = r.totals || {}; const ts = (x) => new Date(x).toLocaleString();
   shell('#/emaillog', h('div', { class: 'card' }, h('h2', null, 'Email log'),
@@ -591,7 +609,7 @@ async function route() {
     if (!me) { try { const r = await api('GET', '/api/me'); me = r.user; csrf = r.csrf; } catch { return loginView(); } }
     const hsh = (location.hash || '#/').split('?')[0];
     if (hsh.startsWith('#/edit/')) return await editSection(hsh.slice(7));
-    return await ({ '#/images': images, '#/files': filesPage, '#/versions': versions, '#/pdftext': pdfText, '#/users': users, '#/members': members, '#/accounts': accounts, '#/premium': premium, '#/audit': audit, '#/emaillog': emailLog, '#/account': account }[hsh] || dashboard)();
+    return await ({ '#/images': images, '#/files': filesPage, '#/versions': versions, '#/pdftext': pdfText, '#/users': users, '#/members': members, '#/accounts': accounts, '#/premium': premium, '#/audit': audit, '#/emaillog': emailLog, '#/trash': trashPage, '#/account': account }[hsh] || dashboard)();
   } catch (e) { if (e.message !== 'signed out') toast(e.message, true); }
 }
 addEventListener('hashchange', route); route();
