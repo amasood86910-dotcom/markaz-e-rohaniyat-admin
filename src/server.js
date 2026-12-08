@@ -172,6 +172,27 @@ function createServer(store, opts = {}) {
   R('GET', '/api/draft', 'editor', (c) => c.send(200, { draft: store.getDraft(), meta: store.draftMeta(), status: store.status() }));
   R('POST', '/api/fatawa/import', 'editor', async (c) => { const FI = require('./fatawa_import'); const d = store.getDraft(); const m = FI.merge(d.fatawa || []); const g = d.fatawa_groups || []; const ids = new Set(g.map((x) => x.id)); const g2 = g.concat(m.groups.filter((x) => !ids.has(x.id)));
     store.putSection('fatawa', m.items, c.s.username); store.putSection('fatawa_groups', g2, c.s.username); store.audit(c.s.username, 'fatawa.import', `added ${m.added}, updated ${m.updated}, duplicates skipped ${m.skipped - m.updated}, total ${m.items.length}`, c.ip); c.send(200, { added: m.added, updated: m.updated, skipped: m.skipped, total: m.items.length, status: store.status() }); });
+  // ---- FAQ bulk import (same faq section, same draft; nothing here publishes) ----
+  const FQ = require('./faq');
+  R('POST', '/api/faq/import/parse', 'editor', async (c) => { const b = await readJson(c.req, 25e6); const name = String(b.name || ''); let objs;
+    if (Array.isArray(b.records)) { if (b.records.length > 5000) throw new HttpErr(400, 'Too many records'); objs = b.records.map((r, i) => ({ ...(r && typeof r === 'object' ? r : { _bad: 'Item is not an object' }), _row: (r && r.row) || i + 1 })); } // "re-check" after the administrator corrected records in the preview
+    else { if (typeof b.data !== 'string' || !b.data) throw new HttpErr(400, 'No file received');
+    let buf; try { buf = Buffer.from(b.data, 'base64'); } catch { throw new HttpErr(400, 'Bad file data'); }
+    if (buf.length > 18e6) throw new HttpErr(413, 'File too large (max 18 MB)');
+    try { objs = FQ.parseFile(name, buf); } catch (e) { throw new HttpErr(400, e.message); } }
+    const existing = store.getDraft().faq || []; const recs = FQ.analyze(objs, existing, { allowOneLanguage: !!b.allowOneLanguage });
+    const n = (st) => recs.filter((r) => r.status === st).length;
+    c.send(200, { total: recs.length, ok: n('ok'), invalid: n('invalid'), duplicate: n('duplicate'), repeat: n('repeat'), existing: existing.length, records: recs, max: FQ.MAX_TOTAL }); });
+  R('POST', '/api/faq/import/commit', 'editor', async (c) => { const b = await readJson(c.req, 25e6); const items = Array.isArray(b.items) ? b.items : null; if (!items || !items.length) throw new HttpErr(400, 'Nothing selected to import');
+    if (b.base !== undefined && b.base !== null) { const cur = (store.draftMeta()['faq'] || {}).updated_at || 0; if (Number(b.base) !== cur) throw new HttpErr(409, 'The FAQ list was changed in another tab or by another admin after you opened it. Nothing was imported. Reload the page and import again.'); }
+    const out = store.tx(() => { const existing = store.getDraft().faq || []; let m; try { m = FQ.merge(existing, items, { allowOneLanguage: !!b.allowOneLanguage }); } catch (e) { throw new HttpErr(400, e.message); }
+      if (m.invalid) throw new HttpErr(400, `${m.invalid} record(s) are invalid, nothing was imported. ` + m.errors.slice(0, 3).join(' | '));
+      if (!m.added && !m.updated) return { ...m, saved: false };
+      const r = store.putSection('faq', m.list, c.s.username, { force: true }); // one write = all or nothing; the old list is kept in History
+      store.audit(c.s.username, 'faq.import', JSON.stringify({ file: String(b.file || '').slice(0, 120), added: m.added, updated: m.updated, skipped: m.skipped, total: m.list.length }), c.ip); return { ...m, saved: true, updated_at: r && r.updated_at }; });
+    c.send(200, { added: out.added, updated: out.updated, skipped: out.skipped, total: out.list.length, saved: out.saved, updated_at: (store.draftMeta()['faq'] || {}).updated_at || 0, status: store.status() }); });
+  R('GET', '/api/faq/imports', 'editor', (c) => c.send(200, { rows: store.auditByAction('faq.import', 50).map((r) => { let d = {}; try { d = JSON.parse(r.detail); } catch {} return { id: r.id, at: r.at, by: r.actor, ...d }; }) }));
+  R('GET', '/api/faq/template', 'editor', (c) => { const f = c.url.searchParams.get('f'); if (f === 'csv') return c.send(200, { name: 'faq-import-template.csv', data: Buffer.from(FQ.templateCsv()).toString('base64') }); if (f === 'json') return c.send(200, { name: 'faq-import-template.json', data: Buffer.from(FQ.templateJson()).toString('base64') }); if (f === 'xlsx') return c.send(200, { name: 'faq-import-template.xlsx', data: FQ.templateXlsx().toString('base64') }); throw new HttpErr(400, 'f must be xlsx, csv or json'); });
   R('POST', '/api/duas/import', 'editor', async (c) => { const DI = require('./duas_import'); const m = DI.merge(store.getDraft().duas || []); store.putSection('duas', m.items, c.s.username); store.audit(c.s.username, 'duas.import', `added ${m.added}, duplicates skipped ${m.skipped}, total ${m.items.length}`, c.ip); c.send(200, { added: m.added, skipped: m.skipped, total: m.items.length, status: store.status() }); });
   R('PUT', '/api/draft/:section', 'editor', async (c) => { if (!C.NAMES.includes(c.p.section)) throw new HttpErr(404, 'Unknown section'); if (c.p.section === 'protect' && !RL.can(c.s.role, 'premium')) throw new HttpErr(403, 'Your role cannot change the Premium / security settings');
     const b = await readJson(c.req, 4e6);

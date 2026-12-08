@@ -131,10 +131,13 @@ const SECTIONS = {
     for (const k of KEYS) o[k] = str(x[k], 3000, `${L} ${k}`, { multi: true });
     return o; }); },
   daily_messages: (v) => arr(v, 500, 'Daily messages').map((x, i) => { x = obj(x, 'Daily message'); const o = { ur: str(x.ur, 1500, `Daily message #${i + 1} (Urdu)`, { multi: true }), en: str(x.en, 1500, `Daily message #${i + 1} (English)`, { multi: true }), source_ur: str(x.source_ur, 300, `Daily message #${i + 1} source (Urdu)`), source_en: str(x.source_en, 300, `Daily message #${i + 1} source (English)`) }; if (!o.ur && !o.en) throw new VErr(`Daily message #${i + 1}: text is required`); return o; }),
-  faq: (v) => arr(v, 300, 'FAQ').map((x, i) => { x = obj(x, 'FAQ'); const L = `FAQ #${i + 1}`;
+  faq: (v) => arr(v, 1000, 'FAQ').map((x, i) => { x = obj(x, 'FAQ'); const L = `FAQ #${i + 1}`;
     const o = { q_ur: str(x.q_ur, 500, L + ' question (Urdu)'), q_en: str(x.q_en, 500, L + ' question (English)'), a_ur: str(x.a_ur, 8000, L + ' answer (Urdu)', { multi: true }), a_en: str(x.a_en, 8000, L + ' answer (English)', { multi: true }) };
     if (!o.q_ur && !o.q_en) throw new VErr(`${L}: a question is required`);
     if (!o.a_ur && !o.a_en) throw new VErr(`${L}: an answer is required`);
+    // optional, added later: category (Urdu / English) and an off switch. Old records have neither and stay exactly as they were.
+    const cu = str(x.cat_ur, 120, L + ' category (Urdu)'), ce = str(x.cat_en, 120, L + ' category (English)'); if (cu) o.cat_ur = cu; if (ce) o.cat_en = ce;
+    if (x.on === false) o.on = false;
     return o; }),
   haramain_live: (v) => arr(v, 12, 'Haramain live').map((x, i) => { x = obj(x, 'Stream'); const L = `Stream #${i + 1}`; const o = { place: ['makkah', 'madinah', 'other'].includes(x.place) ? x.place : 'other', title_ur: str(x.title_ur, 120, L + ' title (Urdu)'), title_en: str(x.title_en, 120, L + ' title (English)'), url: url(x.url, L + ' link', { req: true }), note_ur: str(x.note_ur, 400, L + ' note (Urdu)', { multi: true }), note_en: str(x.note_en, 400, L + ' note (English)', { multi: true }) }; if (!o.title_ur && !o.title_en) throw new VErr(`${L}: a title is required`); return o; }),
   social_links: (v) => arr(v, 30, 'Social links').map((x, i) => { x = obj(x, 'Link'); const L = `Link #${i + 1}`; return { title: str(x.title, 100, L + ' title', { req: true }), url: url(x.url, L + ' link', { req: true }) }; }),
@@ -185,6 +188,7 @@ const build = (draft, baseUrl) => {
   o.gallery = o.gallery.map((g) => ({ ...g, u: g.u.startsWith('/media/') ? baseUrl.replace(/\/$/, '') + g.u : g.u }));
   const base = String(baseUrl || '').replace(/\/$/, ''); const abs = (v) => typeof v === 'string' ? (FILE_RE.test(v) ? base + v : v) : Array.isArray(v) ? v.map(abs) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, abs(x)])) : v;
   for (const k of ['media', 'library', 'names_allah', 'names_nabi', 'duas', 'hamd', 'naat', 'seerat', 'rabbana', 'qasas', 'fatawa', 'tabeer', 'ijazat', 'articles']) o[k] = abs(o[k]);
+  o.faq = o.faq.filter((f) => f.on !== false).map(({ on, ...f }) => f); // switched-off FAQs never reach the app
   if (!o.hijri_anchors.length) delete o.hijri_anchors; // app falls back to its built-in anchors
   return o;
 };

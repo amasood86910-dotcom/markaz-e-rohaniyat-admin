@@ -1,0 +1,402 @@
+[
+ {
+  "question_urdu": "خانقاہ کیا ہوتی ہے؟",
+  "question_english": "What is a Khanqah?",
+  "answer_urdu": "خانقاہ ایک ایسی روحانی و تربیتی جگہ ہوتی ہے جہاں ذکرِ الٰہی، اصلاحِ نفس، تزکیۂ باطن، دینی تعلیمات اور روحانی تربیت کا اہتمام کیا جاتا ہے۔",
+  "answer_english": "A Khanqah is a spiritual and religious center where people engage in the remembrance of Allah, self-purification, spiritual development, Islamic learning, and moral guidance.",
+  "display_order": 1,
+  "category_urdu": "خانقاہ اور آستانہ",
+  "category_english": "Khanqah & Astana",
+  "enabled": true
+ },
+ {
+  "question_urdu": "آستانہ کیا ہوتا ہے؟",
+  "question_english": "What is an Astana?",
+  "answer_urdu": "آستانہ ایک ایسی جگہ کو کہا جاتا ہے جو کسی بزرگ، روحانی رہنما یا سلسلۂ تصوف سے وابستہ ہو اور جہاں لوگ روحانی رہنمائی اور اصلاحِ نفس کے لیے حاضر ہوتے ہیں۔",
+  "answer_english": "An Astana is a spiritual place associated with a respected spiritual personality or Sufi tradition, where people seek spiritual guidance, religious knowledge, and self-improvement.",
+  "display_order": 2,
+  "category_urdu": "خانقاہ اور آستانہ",
+  "category_english": "Khanqah & Astana",
+  "enabled": true
+ },
+ {
+  "question_urdu": "المصطفیٰ مرکزِ روحانیات کا مقصد کیا ہے؟",
+  "question_english": "What is the purpose of Al-Mustafa Markaz-e-Rohaniyat?",
+  "answer_urdu": "المصطفیٰ مرکزِ روحانیات کا بنیادی مقصد قرآن و سنت کی روشنی میں اصلاحِ باطن، تزکیۂ نفس، ذکرِ الٰہی، روحانی تربیت اور مخلوقِ خدا کی دینی و روحانی رہنمائی کرنا ہے۔",
+  "answer_english": "The primary purpose of Al-Mustafa Markaz-e-Rohaniyat is to promote inner purification, remembrance of Allah, spiritual development, and religious guidance in accordance with the Quran and Sunnah.",
+  "display_order": 3,
+  "category_urdu": "خانقاہ اور آستانہ",
+  "category_english": "Khanqah & Astana",
+  "enabled": true
+ },
+ {
+  "question_urdu": "خانقاہ میں کون حاضر ہو سکتا ہے؟",
+  "question_english": "Who can visit the Khanqah?",
+  "answer_urdu": "ہر وہ شخص جو اپنی اصلاح، روحانی تربیت، ذکر و اذکار اور دینی رہنمائی حاصل کرنا چاہتا ہو، خانقاہ میں حاضر ہو سکتا ہے۔",
+  "answer_english": "Anyone seeking spiritual guidance, self-improvement, remembrance of Allah, and religious learning is welcome to visit the Khanqah.",
+  "display_order": 4,
+  "category_urdu": "خانقاہ اور آستانہ",
+  "category_english": "Khanqah & Astana",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا خانقاہ میں آنے کے لیے بیعت ہونا ضروری ہے؟",
+  "question_english": "Is it necessary to take Bai'at before visiting the Khanqah?",
+  "answer_urdu": "نہیں، خانقاہ میں دینی رہنمائی، روحانی مشورے اور اصلاحی تعلیمات سے استفادہ کرنے کے لیے بیعت ہونا ضروری نہیں۔",
+  "answer_english": "No. Bai'at is not a requirement for visiting the Khanqah or benefiting from its religious guidance, spiritual advice, and educational activities.",
+  "display_order": 5,
+  "category_urdu": "خانقاہ اور آستانہ",
+  "category_english": "Khanqah & Astana",
+  "enabled": true
+ },
+ {
+  "question_urdu": "مرشد کسے کہتے ہیں؟",
+  "question_english": "Who is a Murshid?",
+  "answer_urdu": "مرشد ایسے صاحبِ علم و تربیت رہنما کو کہتے ہیں جو قرآن و سنت کی روشنی میں انسان کی اصلاحِ نفس، تزکیۂ باطن اور روحانی تربیت میں رہنمائی کرے۔",
+  "answer_english": "A Murshid is a qualified spiritual guide who helps individuals improve their character, purify their hearts, and develop spiritually in accordance with the Quran and Sunnah.",
+  "display_order": 6,
+  "category_urdu": "مرشد، مرید اور بیعت",
+  "category_english": "Murshid, Mureed & Bai'at",
+  "enabled": true
+ },
+ {
+  "question_urdu": "مرید کسے کہتے ہیں؟",
+  "question_english": "Who is a Mureed?",
+  "answer_urdu": "مرید وہ شخص ہوتا ہے جو اپنی اصلاح اور روحانی تربیت کے لیے کسی اہل مرشد سے وابستگی اختیار کرتا ہے اور نیکی، تقویٰ اور اللہ تعالیٰ کی اطاعت کی کوشش کرتا ہے۔",
+  "answer_english": "A Mureed is someone who establishes a spiritual relationship with a qualified guide for self-improvement, spiritual development, and strengthening their commitment to righteousness and obedience to Allah.",
+  "display_order": 7,
+  "category_urdu": "مرشد، مرید اور بیعت",
+  "category_english": "Murshid, Mureed & Bai'at",
+  "enabled": true
+ },
+ {
+  "question_urdu": "بیعت کیا ہوتی ہے؟",
+  "question_english": "What is Bai'at?",
+  "answer_urdu": "بیعت ایک روحانی عہد اور اصلاحی وابستگی ہے جس میں انسان کسی اہل مرشد کی رہنمائی میں گناہوں سے بچنے، نیک اعمال اپنانے اور اللہ تعالیٰ کی اطاعت اختیار کرنے کا عزم کرتا ہے۔",
+  "answer_english": "Bai'at is a spiritual commitment through which a person pledges to improve their character, avoid sins, adopt righteous actions, and follow the teachings of Islam under the guidance of a qualified spiritual mentor.",
+  "display_order": 8,
+  "category_urdu": "مرشد، مرید اور بیعت",
+  "category_english": "Murshid, Mureed & Bai'at",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا بیعت کے بغیر تصوف پر عمل کیا جا سکتا ہے؟",
+  "question_english": "Can someone practice Tasawwuf without Bai'at?",
+  "answer_urdu": "جی ہاں، ذکرِ الٰہی، توبہ، تقویٰ، اخلاص، حسنِ اخلاق اور تزکیۂ نفس ہر مسلمان کے لیے ہیں۔ بیعت روحانی تربیت کا ایک طریقہ ہے، دین کی بنیادی عبادات کا متبادل نہیں۔",
+  "answer_english": "Yes. Remembrance of Allah, repentance, sincerity, piety, good character, and self-purification are practices for every Muslim. Bai'at is one approach to spiritual development, not a replacement for obligatory Islamic worship.",
+  "display_order": 9,
+  "category_urdu": "مرشد، مرید اور بیعت",
+  "category_english": "Murshid, Mureed & Bai'at",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا مرشد کی اطاعت ہر حال میں ضروری ہے؟",
+  "question_english": "Must a Mureed obey the Murshid in every situation?",
+  "answer_urdu": "مرشد کی رہنمائی کا احترام ضروری ہے، لیکن اطاعت صرف جائز اور نیک امور میں ہے۔ قرآن و سنت کے خلاف کسی کی بات نہیں مانی جا سکتی۔",
+  "answer_english": "A Murshid's guidance should be respected, but obedience is limited to permissible and righteous matters. No one should be obeyed in anything that contradicts the Quran and Sunnah.",
+  "display_order": 10,
+  "category_urdu": "مرشد، مرید اور بیعت",
+  "category_english": "Murshid, Mureed & Bai'at",
+  "enabled": true
+ },
+ {
+  "question_urdu": "تصوف کیا ہے؟",
+  "question_english": "What is Tasawwuf?",
+  "answer_urdu": "تصوف اسلام کی روحانی و اخلاقی تربیت کا ایک پہلو ہے جس کا مقصد انسان کے باطن کو تکبر، حسد، ریا اور دیگر برائیوں سے پاک کرکے اخلاص، عاجزی، محبت اور تقویٰ پیدا کرنا ہے۔",
+  "answer_english": "Tasawwuf is a dimension of Islamic spiritual and moral development that focuses on purifying the heart from arrogance, jealousy, hypocrisy, and other negative traits while developing sincerity, humility, love, and piety.",
+  "display_order": 11,
+  "category_urdu": "تصوف اور تزکیۂ نفس",
+  "category_english": "Tasawwuf & Self-Purification",
+  "enabled": true
+ },
+ {
+  "question_urdu": "تزکیۂ نفس کیا ہوتا ہے؟",
+  "question_english": "What is Tazkiyah-e-Nafs?",
+  "answer_urdu": "تزکیۂ نفس سے مراد اپنے نفس کی اصلاح، گناہوں سے پاکیزگی اور اچھے اخلاق و نیک اعمال کے ذریعے اپنی روحانی و اخلاقی شخصیت کی تعمیر کرنا ہے۔",
+  "answer_english": "Tazkiyah-e-Nafs means purifying the self from sins and negative characteristics while developing good manners, righteous actions, and spiritual awareness.",
+  "display_order": 12,
+  "category_urdu": "تصوف اور تزکیۂ نفس",
+  "category_english": "Tasawwuf & Self-Purification",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا تصوف شریعت سے الگ کوئی راستہ ہے؟",
+  "question_english": "Is Tasawwuf a path separate from Shariah?",
+  "answer_urdu": "ہرگز نہیں۔ حقیقی تصوف شریعتِ اسلامیہ کے تابع ہے۔ قرآن و سنت کی پابندی کے بغیر روحانیت کا کوئی دعویٰ درست نہیں سمجھا جا سکتا۔",
+  "answer_english": "No. Authentic Tasawwuf is firmly rooted in Islamic Shariah. True spiritual development must remain consistent with the teachings of the Quran and Sunnah.",
+  "display_order": 13,
+  "category_urdu": "تصوف اور تزکیۂ نفس",
+  "category_english": "Tasawwuf & Self-Purification",
+  "enabled": true
+ },
+ {
+  "question_urdu": "قربِ الٰہی کیسے حاصل کیا جا سکتا ہے؟",
+  "question_english": "How can a person attain closeness to Allah?",
+  "answer_urdu": "فرائض کی پابندی، گناہوں سے اجتناب، کثرتِ ذکر، تلاوتِ قرآن، درود شریف، توبہ، اخلاص اور حسنِ اخلاق کے ذریعے اللہ تعالیٰ کا قرب حاصل کرنے کی کوشش کی جا سکتی ہے۔",
+  "answer_english": "Closeness to Allah can be pursued through fulfilling obligatory duties, avoiding sins, remembering Allah frequently, reciting the Quran, sending blessings upon the Prophet ﷺ, sincere repentance, and maintaining good character.",
+  "display_order": 14,
+  "category_urdu": "تصوف اور تزکیۂ نفس",
+  "category_english": "Tasawwuf & Self-Purification",
+  "enabled": true
+ },
+ {
+  "question_urdu": "ذکرِ الٰہی کی کیا اہمیت ہے؟",
+  "question_english": "What is the importance of Zikrullah?",
+  "answer_urdu": "ذکرِ الٰہی دلوں کے اطمینان اور روحانی زندگی کی بنیاد ہے۔ قرآن مجید میں ارشاد ہے: \"خبردار! اللہ کے ذکر ہی سے دلوں کو اطمینان حاصل ہوتا ہے۔\" (الرعد: 28)",
+  "answer_english": "Remembrance of Allah is a fundamental part of spiritual life and a source of tranquility for the heart. Allah says in the Quran: \"Surely, in the remembrance of Allah do hearts find comfort.\" (Surah Ar-Ra'd: 28)",
+  "display_order": 15,
+  "category_urdu": "تصوف اور تزکیۂ نفس",
+  "category_english": "Tasawwuf & Self-Purification",
+  "enabled": true
+ },
+ {
+  "question_urdu": "روحانی علاج کیا ہے؟",
+  "question_english": "What is Spiritual Healing?",
+  "answer_urdu": "روحانی علاج سے مراد قرآن و سنت سے ثابت دعاؤں، مسنون اذکار، قرآنی آیات اور شرعی دم کے ذریعے اللہ تعالیٰ سے شفا، حفاظت اور آسانی طلب کرنا ہے۔",
+  "answer_english": "Spiritual healing involves seeking Allah's help, protection, and cure through Quranic verses, authentic supplications, prescribed Islamic remembrances, and permissible Ruqyah.",
+  "display_order": 16,
+  "category_urdu": "روحانی علاج",
+  "category_english": "Spiritual Healing",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کن مسائل میں روحانی رہنمائی حاصل کی جا سکتی ہے؟",
+  "question_english": "For which problems can someone seek spiritual guidance?",
+  "answer_urdu": "انسان پریشانی، خوف، بے چینی، وسوسوں، گھریلو اختلافات اور نظرِ بد کے خدشات جیسے مسائل میں شرعی دعاؤں اور روحانی رہنمائی سے استفادہ کر سکتا ہے۔",
+  "answer_english": "People may seek spiritual guidance for concerns such as anxiety, fear, emotional distress, unwanted thoughts, family difficulties, and concerns about the evil eye.",
+  "display_order": 17,
+  "category_urdu": "روحانی علاج",
+  "category_english": "Spiritual Healing",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا روحانی علاج سے ہر بیماری ختم ہو جاتی ہے؟",
+  "question_english": "Can spiritual healing cure every illness?",
+  "answer_urdu": "شفا صرف اللہ تعالیٰ کے اختیار میں ہے۔ روحانی علاج دعا اور رجوع الی اللہ کا ذریعہ ہے، لیکن فوری یا یقینی شفا کی ضمانت نہیں۔ جسمانی اور ذہنی بیماریوں میں مستند ڈاکٹر سے علاج بھی ضروری ہے۔",
+  "answer_english": "All healing comes from Allah. Spiritual healing is a means of prayer and seeking Allah's help, but it does not guarantee immediate or certain recovery. Medical advice and professional treatment are also important for physical and mental health conditions.",
+  "display_order": 18,
+  "category_urdu": "روحانی علاج",
+  "category_english": "Spiritual Healing",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا نظرِ بد کا علاج قرآن و سنت سے ممکن ہے؟",
+  "question_english": "Can the evil eye be addressed through the Quran and Sunnah?",
+  "answer_urdu": "جی ہاں، سورۃ الفلق، سورۃ الناس اور مسنون دعاؤں کے ذریعے اللہ تعالیٰ سے حفاظت اور شفا طلب کی جا سکتی ہے۔",
+  "answer_english": "Yes. Protection and healing can be sought through Quranic recitations, particularly Surah Al-Falaq and Surah An-Nas, along with authentic supplications taught in the Sunnah.",
+  "display_order": 19,
+  "category_urdu": "روحانی علاج",
+  "category_english": "Spiritual Healing",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا جادو کے اثرات کا روحانی علاج موجود ہے؟",
+  "question_english": "Is there spiritual treatment for the effects of magic?",
+  "answer_urdu": "قرآن و سنت سے ثابت شرعی رقیہ، دعاؤں اور اذکار کے ذریعے اللہ تعالیٰ سے حفاظت اور شفا طلب کی جا سکتی ہے۔ کسی پر بلا دلیل جادو کرنے کا الزام نہیں لگانا چاہیے۔",
+  "answer_english": "Protection and healing can be sought through permissible Ruqyah, Quranic recitations, and authentic supplications. However, no one should be accused of practicing magic without reliable evidence.",
+  "display_order": 20,
+  "category_urdu": "روحانی علاج",
+  "category_english": "Spiritual Healing",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا روحانی علاج کے ساتھ میڈیکل علاج بھی کروایا جا سکتا ہے؟",
+  "question_english": "Can spiritual healing be combined with medical treatment?",
+  "answer_urdu": "جی ہاں، روحانی اور طبی علاج ایک دوسرے کے مخالف نہیں۔ دعا اور روحانی رہنمائی کے ساتھ مستند ڈاکٹر سے علاج کروانا بھی ضروری ہے۔",
+  "answer_english": "Yes. Spiritual and medical treatments are not contradictory. A person can seek Allah's help through prayer while also receiving appropriate medical care from qualified healthcare professionals.",
+  "display_order": 21,
+  "category_urdu": "روحانی علاج",
+  "category_english": "Spiritual Healing",
+  "enabled": true
+ },
+ {
+  "question_urdu": "وظیفہ کسے کہتے ہیں؟",
+  "question_english": "What is a Wazifa?",
+  "answer_urdu": "وظیفہ کسی قرآنی آیت، اسمائے الٰہی، درود شریف یا دعا کو معمول کے مطابق پڑھنے کو کہتے ہیں، جس کا مقصد اللہ تعالیٰ کا ذکر اور اس سے دعا و التجا کرنا ہوتا ہے۔",
+  "answer_english": "A Wazifa is a regular practice of reciting Quranic verses, the names of Allah, Durood Sharif, or supplications as an act of remembrance and prayer to Allah.",
+  "display_order": 22,
+  "category_urdu": "وظائف اور اذکار",
+  "category_english": "Wazaif & Azkar",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا ہر وظیفہ کسی مرشد کی اجازت سے پڑھنا ضروری ہے؟",
+  "question_english": "Does every Wazifa require permission from a Murshid?",
+  "answer_urdu": "قرآن و سنت سے ثابت عام دعاؤں اور اذکار کے لیے کسی خصوصی اجازت کی ضرورت نہیں۔ مخصوص تربیتی معمولات کے لیے اہلِ علم یا مرشد سے رہنمائی حاصل کی جا سکتی ہے۔",
+  "answer_english": "General supplications and authentic Islamic remembrances do not require special permission. However, guidance from a qualified scholar or spiritual mentor may be helpful for specific spiritual routines.",
+  "display_order": 23,
+  "category_urdu": "وظائف اور اذکار",
+  "category_english": "Wazaif & Azkar",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا وظائف کی تعداد پوری کرنا ضروری ہے؟",
+  "question_english": "Is it necessary to complete the prescribed number of recitations?",
+  "answer_urdu": "اگر کسی مخصوص تربیتی معمول کی تعداد مقرر کی گئی ہو تو اس کی پابندی کی کوشش کرنی چاہیے، تاہم تعداد کو بذاتِ خود شفا یا کامیابی کی ضمانت نہیں سمجھنا چاہیے۔",
+  "answer_english": "If a specific number has been prescribed as part of a spiritual routine, one should try to follow it consistently. However, the number of recitations itself should not be considered a guarantee of healing or success.",
+  "display_order": 24,
+  "category_urdu": "وظائف اور اذکار",
+  "category_english": "Wazaif & Azkar",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا خواتین مخصوص ایام میں وظائف پڑھ سکتی ہیں؟",
+  "question_english": "Can women recite Wazaif during menstruation?",
+  "answer_urdu": "جی ہاں، خواتین مخصوص ایام میں دعائیں، درود شریف، استغفار اور عام اذکار پڑھ سکتی ہیں۔ قرآن مجید کی تلاوت کے متعلق فقہی مذاہب کی تفصیلات مختلف ہیں۔",
+  "answer_english": "Yes. Women may recite supplications, Durood Sharif, Istighfar, and general Islamic remembrances during menstruation. Rulings regarding Quranic recitation differ among Islamic schools of jurisprudence.",
+  "display_order": 25,
+  "category_urdu": "وظائف اور اذکار",
+  "category_english": "Wazaif & Azkar",
+  "enabled": true
+ },
+ {
+  "question_urdu": "روحانی تشخیص کیا ہوتی ہے؟",
+  "question_english": "What is Spiritual Assessment?",
+  "answer_urdu": "روحانی تشخیص سے مراد کسی شخص کے بیان کردہ مسائل کو سمجھ کر اس کے لیے مناسب دینی، اخلاقی اور روحانی رہنمائی فراہم کرنا ہے۔ اسے غیب دانی نہیں سمجھنا چاہیے۔",
+  "answer_english": "Spiritual assessment involves understanding a person's concerns and providing appropriate religious, moral, and spiritual guidance. It should not be considered a means of knowing the unseen.",
+  "display_order": 26,
+  "category_urdu": "روحانی تشخیص اور علم الاعداد",
+  "category_english": "Spiritual Assessment & Numerology",
+  "enabled": true
+ },
+ {
+  "question_urdu": "علم الاعداد کیا ہے؟",
+  "question_english": "What is Ilm-ul-Adaad?",
+  "answer_urdu": "علم الاعداد ایک روایتی حسابی نظام ہے جس میں حروف کو عددی قدریں دی جاتی ہیں، جیسے ابجد کبیر۔ اسے تاریخی اور علمی مطالعے کے طور پر سمجھا جا سکتا ہے۔",
+  "answer_english": "Ilm-ul-Adaad is a traditional numerical system in which numerical values are assigned to letters, such as in the Abjad-e-Kabir system. It can be studied as a historical and traditional discipline.",
+  "display_order": 27,
+  "category_urdu": "روحانی تشخیص اور علم الاعداد",
+  "category_english": "Spiritual Assessment & Numerology",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا نام اور تاریخِ پیدائش سے روحانی مسائل معلوم کیے جا سکتے ہیں؟",
+  "question_english": "Can spiritual problems be identified through a person's name and date of birth?",
+  "answer_urdu": "نام اور تاریخِ پیدائش کی بنیاد پر غیب، مستقبل، بیماری یا جادو کے اثرات کا یقینی علم حاصل نہیں کیا جا سکتا۔",
+  "answer_english": "A person's name or date of birth cannot provide certain knowledge about the unseen, future events, illnesses, or the effects of magic.",
+  "display_order": 28,
+  "category_urdu": "روحانی تشخیص اور علم الاعداد",
+  "category_english": "Spiritual Assessment & Numerology",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا خواب کی تعبیر سے مستقبل معلوم کیا جا سکتا ہے؟",
+  "question_english": "Can dreams reveal the future?",
+  "answer_urdu": "خوابوں کی تعبیر ایک قدیم علمی موضوع ہے، لیکن ہر خواب لازماً کوئی پیغام یا پیش گوئی نہیں ہوتا۔ خواب کی بنیاد پر مستقبل کے بارے میں قطعی فیصلے نہیں کرنے چاہییں۔",
+  "answer_english": "Dream interpretation is a traditional field of study, but not every dream carries a message or prediction. Dreams should not be used as the basis for making definite judgments about the future.",
+  "display_order": 29,
+  "category_urdu": "روحانی تشخیص اور علم الاعداد",
+  "category_english": "Spiritual Assessment & Numerology",
+  "enabled": true
+ },
+ {
+  "question_urdu": "المصطفیٰ مرکزِ روحانیات کے مرشد کون ہیں؟",
+  "question_english": "Who is the spiritual guide of Al-Mustafa Markaz-e-Rohaniyat?",
+  "answer_urdu": "المصطفیٰ مرکزِ روحانیات کی روحانی نسبت حضرت علامہ شاہ احمد جیلانی المعروف شاہ جی سے ہے۔",
+  "answer_english": "Al-Mustafa Markaz-e-Rohaniyat is spiritually associated with Hazrat Allama Shah Ahmed Jilani, widely known as Shah Ji.",
+  "display_order": 30,
+  "category_urdu": "مرکزِ روحانیات",
+  "category_english": "About Our Center",
+  "enabled": true
+ },
+ {
+  "question_urdu": "مرکزِ روحانیات کن سلاسل سے وابستہ ہے؟",
+  "question_english": "Which Sufi orders is the center associated with?",
+  "answer_urdu": "مرکز کی روحانی نسبت سلسلہ قادریہ، چشتیہ، نقشبندیہ اور شاذلیہ کی روحانی روایات سے وابستہ ہے۔",
+  "answer_english": "The center is associated with the spiritual traditions of the Qadiriyya, Chishtiyya, Naqshbandiyya, and Shadhiliyya Sufi orders.",
+  "display_order": 31,
+  "category_urdu": "مرکزِ روحانیات",
+  "category_english": "About Our Center",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا مرکز میں انفرادی روحانی رہنمائی فراہم کی جاتی ہے؟",
+  "question_english": "Does the center provide individual spiritual guidance?",
+  "answer_urdu": "جی ہاں، افراد کے مسائل اور ضروریات کے مطابق انفرادی روحانی رہنمائی فراہم کی جاتی ہے۔ اس کے لیے مرکز کے طے شدہ طریقۂ ملاقات اور حاضری کے نظام سے رجوع کیا جا سکتا ہے۔",
+  "answer_english": "Yes. Individual spiritual guidance is provided according to a person's concerns and needs. Visitors should follow the center's established appointment and visitation procedures.",
+  "display_order": 32,
+  "category_urdu": "مرکزِ روحانیات",
+  "category_english": "About Our Center",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا آن لائن روحانی علاج یا فون پر عملیات کیے جاتے ہیں؟",
+  "question_english": "Does the center offer online spiritual healing or telephone-based spiritual practices?",
+  "answer_urdu": "مرکز کا معمول انفرادی حاضری اور بالمشافہ رہنمائی پر مبنی ہے۔ فون یا آن لائن رابطے کو معمول کے روحانی علاج یا عملیات کا متبادل نہیں سمجھا جاتا۔",
+  "answer_english": "The center primarily follows an in-person approach to individual spiritual guidance. Telephone or online communication is not considered a substitute for its regular in-person spiritual guidance.",
+  "display_order": 33,
+  "category_urdu": "مرکزِ روحانیات",
+  "category_english": "About Our Center",
+  "enabled": true
+ },
+ {
+  "question_urdu": "المصطفیٰ مرکزِ روحانیات کی موبائل ایپ کا مقصد کیا ہے؟",
+  "question_english": "What is the purpose of the Al-Mustafa Markaz-e-Rohaniyat mobile application?",
+  "answer_urdu": "موبائل ایپ کا مقصد دینی و روحانی تعلیمات، قرآن و سنت کی دعائیں، وظائف، اذکار، اصلاحی مضامین، روزانہ پیغامات اور خانقاہ سے متعلق معلومات آسانی سے لوگوں تک پہنچانا ہے۔",
+  "answer_english": "The mobile application aims to make Islamic and spiritual teachings, Quranic and Sunnah-based supplications, Wazaif, Azkar, educational articles, daily messages, and information about the Khanqah easily accessible.",
+  "display_order": 34,
+  "category_urdu": "مرکزِ روحانیات",
+  "category_english": "About Our Center",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا موبائل ایپ کے ذریعے روحانی تربیت حاصل کی جا سکتی ہے؟",
+  "question_english": "Can users benefit from spiritual development through the mobile application?",
+  "answer_urdu": "جی ہاں، ایپ میں موجود دینی و اصلاحی مواد، روزانہ اذکار، وظائف اور تعلیمی مضامین کے ذریعے انسان اپنی روزمرہ روحانی تربیت کا معمول بنا سکتا ہے۔",
+  "answer_english": "Yes. Users can develop regular spiritual habits through the Islamic teachings, daily remembrances, Wazaif, and educational content available in the application.",
+  "display_order": 35,
+  "category_urdu": "مرکزِ روحانیات",
+  "category_english": "About Our Center",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا روحانی علاج میں غیر شرعی اعمال کی اجازت ہے؟",
+  "question_english": "Are non-Islamic practices permissible in spiritual healing?",
+  "answer_urdu": "نہیں، روحانی علاج میں شرک، غیر اللہ سے مدد طلب کرنے، نامعلوم منتر اور غیر شرعی عملیات سے اجتناب ضروری ہے۔",
+  "answer_english": "No. Practices involving Shirk, seeking supernatural assistance from other than Allah, unknown incantations, or activities contrary to Islamic teachings should be avoided.",
+  "display_order": 36,
+  "category_urdu": "شرعی رہنمائی اور اسلامی آداب",
+  "category_english": "Islamic Guidance & Ethics",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا کوئی مرشد مستقبل یا قسمت کی یقینی خبر دے سکتا ہے؟",
+  "question_english": "Can a Murshid predict someone's future or destiny with certainty?",
+  "answer_urdu": "نہیں، غیب کا حقیقی اور کامل علم صرف اللہ تعالیٰ کے پاس ہے۔ کسی انسان کے لیے مستقبل یا قسمت کے بارے میں یقینی دعویٰ کرنا درست نہیں۔",
+  "answer_english": "No. Complete knowledge of the unseen belongs to Allah alone. No human being can claim certain knowledge of another person's future or destiny.",
+  "display_order": 37,
+  "category_urdu": "شرعی رہنمائی اور اسلامی آداب",
+  "category_english": "Islamic Guidance & Ethics",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا روحانی علاج کے نام پر کسی کو خوف زدہ کرنا درست ہے؟",
+  "question_english": "Is it acceptable to frighten someone in the name of spiritual healing?",
+  "answer_urdu": "ہرگز نہیں۔ کسی شخص کو جادو، جنات یا آسیب کا خوف دلا کر ذہنی دباؤ میں مبتلا کرنا یا مالی فائدہ اٹھانا غیر مناسب اور قابلِ مذمت عمل ہے۔",
+  "answer_english": "Absolutely not. Frightening people with claims of magic, Jinn, or spiritual afflictions to cause distress or obtain financial benefits is unethical and unacceptable.",
+  "display_order": 38,
+  "category_urdu": "شرعی رہنمائی اور اسلامی آداب",
+  "category_english": "Islamic Guidance & Ethics",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا روحانی علاج کے نام پر ڈاکٹر کی تجویز کردہ دوا بند کر دینی چاہیے؟",
+  "question_english": "Should prescribed medication be stopped in favor of spiritual healing?",
+  "answer_urdu": "نہیں، کسی بھی صورت میں ڈاکٹر کی تجویز کردہ دوا یا طبی علاج کو خود سے بند نہیں کرنا چاہیے۔ روحانی دعائیں اور طبی علاج ساتھ جاری رکھے جا سکتے ہیں۔",
+  "answer_english": "No. Prescribed medication or medical treatment should never be discontinued without consulting a qualified doctor. Spiritual prayers and medical treatment can continue together.",
+  "display_order": 39,
+  "category_urdu": "شرعی رہنمائی اور اسلامی آداب",
+  "category_english": "Islamic Guidance & Ethics",
+  "enabled": true
+ },
+ {
+  "question_urdu": "کیا ہر دعا فوراً قبول ہوتی ہے؟",
+  "question_english": "Are all prayers answered immediately?",
+  "answer_urdu": "دعا اللہ تعالیٰ سے تعلق اور بندگی کا اظہار ہے۔ دعا کی قبولیت اللہ تعالیٰ کی حکمت اور مشیت کے مطابق ہوتی ہے۔ انسان کو صبر، یقین اور امید کے ساتھ دعا کرتے رہنا چاہیے۔",
+  "answer_english": "Supplication is an expression of faith and devotion to Allah. Its acceptance takes place according to Allah's wisdom and will. A believer should continue making Dua with patience, faith, and hope.",
+  "display_order": 40,
+  "category_urdu": "شرعی رہنمائی اور اسلامی آداب",
+  "category_english": "Islamic Guidance & Ethics",
+  "enabled": true
+ }
+]

@@ -75,6 +75,7 @@ function Store(file, { keyHex, baseUrl }) {
         q('INSERT INTO audit(at,actor,action,detail,ip,prev,hash) VALUES(?,?,?,?,?,?,?)').run(at, actor || '', action, d, ip || '', prev, hash);
       });
     },
+    auditByAction(action, limit = 50) { return q('SELECT id,at,actor,action,detail FROM audit WHERE action=? ORDER BY id DESC LIMIT ?').all(action, Math.min(limit, 200)); },
     auditList(limit = 100, offset = 0) { return q('SELECT id,at,actor,action,detail,ip FROM audit ORDER BY id DESC LIMIT ? OFFSET ?').all(Math.min(limit, 500), offset); },
     auditVerify() { let prev = 'GENESIS', n = 0; for (const r of q('SELECT * FROM audit ORDER BY id').all()) { const h = K.sha([prev, r.at, r.actor || '', r.action, r.detail || '', r.ip || ''].join('\u0001')); if (r.prev !== prev || r.hash !== h) return { ok: false, brokenAt: r.id, checked: n }; prev = r.hash; n++; } return { ok: true, checked: n }; },
     // ---------- admins ----------

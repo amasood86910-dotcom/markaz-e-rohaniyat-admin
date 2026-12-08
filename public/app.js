@@ -608,6 +608,7 @@ async function route() {
   try {
     if (!me) { try { const r = await api('GET', '/api/me'); me = r.user; csrf = r.csrf; } catch { return loginView(); } }
     const hsh = (location.hash || '#/').split('?')[0];
+    if (hsh === '#/edit/faq') return await faqPage();
     if (hsh.startsWith('#/edit/')) return await editSection(hsh.slice(7));
     return await ({ '#/images': images, '#/files': filesPage, '#/versions': versions, '#/pdftext': pdfText, '#/users': users, '#/members': members, '#/accounts': accounts, '#/premium': premium, '#/audit': audit, '#/emaillog': emailLog, '#/trash': trashPage, '#/account': account }[hsh] || dashboard)();
   } catch (e) { if (e.message !== 'signed out') toast(e.message, true); }
