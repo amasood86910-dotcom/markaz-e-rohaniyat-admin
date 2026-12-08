@@ -1,0 +1,14 @@
+name: Release gate (tests)
+on: [push, pull_request]
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install packages
+        run: npm install
+      - name: All admin tests (a failing test blocks the release)
+        run: npm test
