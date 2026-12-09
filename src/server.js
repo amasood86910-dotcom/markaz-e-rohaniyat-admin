@@ -193,6 +193,41 @@ function createServer(store, opts = {}) {
     c.send(200, { added: out.added, updated: out.updated, skipped: out.skipped, total: out.list.length, saved: out.saved, updated_at: (store.draftMeta()['faq'] || {}).updated_at || 0, status: store.status() }); });
   R('GET', '/api/faq/imports', 'editor', (c) => c.send(200, { rows: store.auditByAction('faq.import', 50).map((r) => { let d = {}; try { d = JSON.parse(r.detail); } catch {} return { id: r.id, at: r.at, by: r.actor, ...d }; }) }));
   R('GET', '/api/faq/template', 'editor', (c) => { const f = c.url.searchParams.get('f'); if (f === 'csv') return c.send(200, { name: 'faq-import-template.csv', data: Buffer.from(FQ.templateCsv()).toString('base64') }); if (f === 'json') return c.send(200, { name: 'faq-import-template.json', data: Buffer.from(FQ.templateJson()).toString('base64') }); if (f === 'xlsx') return c.send(200, { name: 'faq-import-template.xlsx', data: FQ.templateXlsx().toString('base64') }); throw new HttpErr(400, 'f must be xlsx, csv or json'); });
+  // ---- Ibadaat & Arkan-e-Deen bulk import (same draft section `ibadat`; never publishes) ----
+  const IBI = require('./ibimport');
+  const ibCats = () => store.getDraft().ibadat_groups || [];
+  R('POST', '/api/ibadat/import/parse', 'editor', async (c) => { const b = await readJson(c.req, 25e6); let objs;
+    if (Array.isArray(b.records)) { if (b.records.length > 5000) throw new HttpErr(400, 'Too many records'); objs = b.records.map((r, i) => ({ ...(r && typeof r === 'object' ? { ...r, group: r.group_given || r.group } : { _bad: 'Item is not an object' }), _row: (r && r.row) || i + 1 })); }
+    else { if (typeof b.data !== 'string' || !b.data) throw new HttpErr(400, 'No file received'); let buf; try { buf = Buffer.from(b.data, 'base64'); } catch { throw new HttpErr(400, 'Bad file data'); } if (buf.length > 18e6) throw new HttpErr(413, 'File too large (max 18 MB)');
+      try { objs = IBI.parseFile(String(b.name || ''), buf); } catch (e) { throw new HttpErr(400, e.message); } }
+    const existing = store.getDraft().ibadat || []; const recs = IBI.analyze(objs, existing, ibCats()); const n = (st) => recs.filter((r) => r.status === st).length;
+    c.send(200, { total: recs.length, ok: n('ok'), invalid: n('invalid'), same: n('same'), conflict: n('conflict'), repeat: n('repeat'), existing: existing.length, records: recs, max: IBI.MAX_TOTAL, categories: IBI.allCats(ibCats()) }); });
+  R('POST', '/api/ibadat/import/commit', 'editor', async (c) => { const b = await readJson(c.req, 25e6); const items = Array.isArray(b.items) ? b.items : null; if (!items || !items.length) throw new HttpErr(400, 'Nothing selected to import');
+    if (b.base !== undefined && b.base !== null) { const cur = (store.draftMeta()['ibadat'] || {}).updated_at || 0; if (Number(b.base) !== cur) throw new HttpErr(409, 'The Ibadaat list was changed in another tab or by another admin after you opened it. Nothing was imported. Reload the page and import again.'); }
+    const out = store.tx(() => { const existing = store.getDraft().ibadat || []; let m; try { m = IBI.merge(existing, items.map((x) => ({ ...x, group: x.group_given || x.group })), ibCats()); } catch (e) { throw new HttpErr(400, e.message); }
+      if (m.invalid) throw new HttpErr(400, `${m.invalid} record(s) are invalid, nothing was imported. ` + m.errors.slice(0, 3).join(' | '));
+      if (!m.added && !m.updated) return { ...m, saved: false };
+      store.putSection('ibadat', m.list, c.s.username, { force: true }); // one write = all or nothing; the old list stays in History
+      store.audit(c.s.username, 'ibadat.import', JSON.stringify({ file: String(b.file || '').slice(0, 120), added: m.added, updated: m.updated, skipped: m.skipped, prevented: m.prevented, total: m.list.length }), c.ip); return { ...m, saved: true }; });
+    c.send(200, { added: out.added, updated: out.updated, skipped: out.skipped, prevented: out.prevented, total: out.list.length, saved: out.saved, updated_at: (store.draftMeta()['ibadat'] || {}).updated_at || 0, status: store.status() }); });
+  R('GET', '/api/ibadat/imports', 'editor', (c) => c.send(200, { rows: store.auditByAction('ibadat.import', 50).map((r) => { let d = {}; try { d = JSON.parse(r.detail); } catch {} return { id: r.id, at: r.at, by: r.actor, ...d }; }) }));
+  R('GET', '/api/ibadat/template', 'editor', (c) => { const f = c.url.searchParams.get('f'); if (f === 'csv') return c.send(200, { name: 'ibadat-import-template.csv', data: Buffer.from(IBI.templateCsv()).toString('base64') }); if (f === 'json') return c.send(200, { name: 'ibadat-import-template.json', data: Buffer.from(IBI.templateJson()).toString('base64') }); if (f === 'xlsx') return c.send(200, { name: 'ibadat-import-template.xlsx', data: IBI.templateXlsx().toString('base64') }); throw new HttpErr(400, 'f must be xlsx, csv or json'); });
+  // ---- Chehal Hadees bulk import (draft section `chehal_hadees`; never publishes; imported hadith are UNPUBLISHED unless the file says enabled) ----
+  const HDI = require('./hdimport');
+  R('POST', '/api/hadees/import/parse', 'editor', async (c) => { const b = await readJson(c.req, 25e6); let objs;
+    if (Array.isArray(b.records)) { if (b.records.length > 2000) throw new HttpErr(400, 'Too many records'); objs = b.records.map((r, i) => ({ ...(r && typeof r === 'object' ? { ...r, order: r.order, on: r.on } : { _bad: 'Item is not an object' }), _row: (r && r.row) || i + 1 })); }
+    else { if (typeof b.data !== 'string' || !b.data) throw new HttpErr(400, 'No file received'); let buf; try { buf = Buffer.from(b.data, 'base64'); } catch { throw new HttpErr(400, 'Bad file data'); } if (buf.length > 18e6) throw new HttpErr(413, 'File too large (max 18 MB)'); try { objs = HDI.parseFile(String(b.name || ''), buf); } catch (e) { throw new HttpErr(400, e.message); } }
+    const existing = store.getDraft().chehal_hadees || []; const recs = HDI.analyze(objs, existing); const n = (st) => recs.filter((r) => r.status === st).length;
+    c.send(200, { total: recs.length, ok: n('ok'), invalid: n('invalid'), same: n('same'), conflict: n('conflict'), repeat: n('repeat'), existing: existing.length, records: recs, max: HDI.MAX_TOTAL }); });
+  R('POST', '/api/hadees/import/commit', 'editor', async (c) => { const b = await readJson(c.req, 25e6); const items = Array.isArray(b.items) ? b.items : null; if (!items || !items.length) throw new HttpErr(400, 'Nothing selected to import');
+    if (b.base !== undefined && b.base !== null) { const cur = (store.draftMeta()['chehal_hadees'] || {}).updated_at || 0; if (Number(b.base) !== cur) throw new HttpErr(409, 'The hadith list was changed in another tab or by another admin after you opened it. Nothing was imported. Reload the page and import again.'); }
+    const out = store.tx(() => { const existing = store.getDraft().chehal_hadees || []; let m; try { m = HDI.merge(existing, items); } catch (e) { throw new HttpErr(400, e.message); }
+      if (m.invalid) throw new HttpErr(400, `${m.invalid} record(s) are invalid, nothing was imported. ` + m.errors.slice(0, 3).join(' | '));
+      if (!m.added && !m.updated) return { ...m, saved: false }; store.putSection('chehal_hadees', m.list, c.s.username, { force: true });
+      store.audit(c.s.username, 'hadees.import', JSON.stringify({ file: String(b.file || '').slice(0, 120), added: m.added, updated: m.updated, skipped: m.skipped, prevented: m.prevented, total: m.list.length }), c.ip); return { ...m, saved: true }; });
+    c.send(200, { added: out.added, updated: out.updated, skipped: out.skipped, prevented: out.prevented, total: out.list.length, saved: out.saved, status: store.status() }); });
+  R('GET', '/api/hadees/imports', 'editor', (c) => c.send(200, { rows: store.auditByAction('hadees.import', 50).map((r) => { let d = {}; try { d = JSON.parse(r.detail); } catch {} return { id: r.id, at: r.at, by: r.actor, ...d }; }) }));
+  R('GET', '/api/hadees/template', 'editor', (c) => { const f = c.url.searchParams.get('f'); if (f === 'csv') return c.send(200, { name: 'chehal-hadees-template.csv', data: Buffer.from(HDI.templateCsv()).toString('base64') }); if (f === 'json') return c.send(200, { name: 'chehal-hadees-template.json', data: Buffer.from(HDI.templateJson()).toString('base64') }); if (f === 'xlsx') return c.send(200, { name: 'chehal-hadees-template.xlsx', data: HDI.templateXlsx().toString('base64') }); throw new HttpErr(400, 'f must be xlsx, csv or json'); });
   R('POST', '/api/duas/import', 'editor', async (c) => { const DI = require('./duas_import'); const m = DI.merge(store.getDraft().duas || []); store.putSection('duas', m.items, c.s.username); store.audit(c.s.username, 'duas.import', `added ${m.added}, duplicates skipped ${m.skipped}, total ${m.items.length}`, c.ip); c.send(200, { added: m.added, skipped: m.skipped, total: m.items.length, status: store.status() }); });
   R('PUT', '/api/draft/:section', 'editor', async (c) => { if (!C.NAMES.includes(c.p.section)) throw new HttpErr(404, 'Unknown section'); if (c.p.section === 'protect' && !RL.can(c.s.role, 'premium')) throw new HttpErr(403, 'Your role cannot change the Premium / security settings');
     const b = await readJson(c.req, 4e6);
@@ -214,7 +249,7 @@ function createServer(store, opts = {}) {
   R('POST', '/api/import', 'publisher', async (c) => { const b = await readJson(c.req, 4e6); const o = b.content; if (!o || typeof o !== 'object' || Array.isArray(o)) throw new HttpErr(400, 'This is not a backup file');
     const known = C.NAMES.filter((n) => o[n] !== undefined); if (!known.length) throw new HttpErr(400, 'No content found in this file');
     store.importAll(o, c.s.username); store.audit(c.s.username, 'import', known.length + ' sections restored from a backup file', c.ip); c.send(200, { ok: true, sections: known.length, status: store.status() }); });
-  R('GET', '/api/export', 'editor', (c) => { c.send(200, JSON.stringify(store.preview(), null, 1), { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="content-draft.json"' }); });
+  R('GET', '/api/export', 'editor', (c) => { c.send(200, JSON.stringify(store.preview({ keepHidden: true }), null, 1), { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="content-draft.json"' }); });
 
   // ---------- media ----------
   R('GET', '/api/media', 'editor', (c) => c.send(200, { media: store.listMedia().map((m) => ({ ...m, url: '/media/' + m.name })) }));
@@ -288,7 +323,7 @@ function createServer(store, opts = {}) {
     const c = { req, res, ip: ipOf(req), send: (s, b, h) => send(res, s, b, h, req), p: {} };
     try {
       if (!isHttps(req)) { res.writeHead(426, SEC); return res.end('HTTPS required'); }
-      if (limited('G' + c.ip, 600, 60000)) throw new HttpErr(429, 'Slow down');
+      if (limited('G' + c.ip, Number(process.env.MARKAZ_RATE_GLOBAL) || 600, 60000)) throw new HttpErr(429, 'Slow down');
       c.url = new URL(req.url, 'http://x'); if (req.url.length > 2000) throw new HttpErr(414, 'URL too long');
       let m = req.method; if (m === 'HEAD') m = 'GET';
       if (m === 'OPTIONS' && (['/content.json', '/app/private.json'].includes(c.url.pathname) || c.url.pathname.startsWith('/api/app/'))) { res.writeHead(204, { ...SEC, 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '600' }); return res.end(); }

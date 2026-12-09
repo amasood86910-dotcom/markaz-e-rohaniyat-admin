@@ -147,7 +147,7 @@ function Store(file, { keyHex, baseUrl }) {
     // ---------- publish ----------
     currentVersion: () => q('SELECT id,created_at,created_by,note,hash FROM versions ORDER BY id DESC LIMIT 1').get() || null,
     published: () => { const r = q('SELECT output_json,hash,id FROM versions ORDER BY id DESC LIMIT 1').get(); return r || null; },
-    preview() { return C.build(S.getDraft(), baseUrl); },
+    preview(opt) { return C.build(S.getDraft(), baseUrl, opt); },
     status() { const cur = S.published(); let draftHash = null, err = null; try { draftHash = K.sha(JSON.stringify(S.preview())); } catch (e) { err = e.message; } return { published: cur ? { id: cur.id, hash: cur.hash } : null, changed: !cur || (draftHash !== null && draftHash !== cur.hash), invalid: err }; },
     publish(by, note) { return tx(() => { const out = S.preview(); const json = JSON.stringify(out); const cleanDraft = C.cleanAll(S.getDraft());
       const r = q('INSERT INTO versions(created_at,created_by,note,draft_json,output_json,hash) VALUES(?,?,?,?,?,?)').run(now(), by, String(note || '').slice(0, 300), JSON.stringify(cleanDraft), json, K.sha(json)); return Number(r.lastInsertRowid); }); },

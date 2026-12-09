@@ -1,4 +1,5 @@
 'use strict';
+process.env.MARKAZ_RATE_GLOBAL = '5000'; // this file sends >600 requests in a minute on purpose (every route x every role); the default limit stays 600 in production
 // ENDPOINT x ROLE MATRIX. The list of routes is read from the server itself, so a route added in a later release is tested automatically
 // and a new PUBLIC route fails this test until it is reviewed and added to PUBLIC below.
 const assert = require('node:assert'), crypto = require('node:crypto'), os = require('node:os'), http = require('node:http');

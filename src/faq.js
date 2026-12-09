@@ -170,9 +170,9 @@ const HEAD = ['question_urdu', 'question_english', 'answer_urdu', 'answer_englis
 const csvCell = (v) => /[",\n\r]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
 function templateCsv() { return '﻿' + HEAD.join(',') + '\r\n'; }
 function templateJson() { return JSON.stringify([Object.fromEntries(HEAD.map((h) => [h, h === 'enabled' ? true : '']))], null, 2); }
-function templateXlsx() { // header row only (no sample FAQ text)
+function xlsxFromHeaders(head) { // header row only (no sample text)
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const cells = HEAD.map((h, i) => `<c r="${String.fromCharCode(65 + i)}1" t="inlineStr"><is><t>${esc(h)}</t></is></c>`).join('');
+  const cells = head.map((h, i) => `<c r="${String.fromCharCode(65 + i)}1" t="inlineStr"><is><t>${esc(h)}</t></is></c>`).join('');
   const files = { '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
     '_rels/.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
     'xl/workbook.xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="FAQ" sheetId="1" r:id="rId1"/></sheets></workbook>',
@@ -180,6 +180,7 @@ function templateXlsx() { // header row only (no sample FAQ text)
     'xl/worksheets/sheet1.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">${cells}</row></sheetData></worksheet>` };
   return zipStore(files);
 }
+const templateXlsx = () => xlsxFromHeaders(HEAD);
 function zipStore(files) { // uncompressed zip (enough for a tiny template)
   const parts = [], cen = []; let off = 0;
   for (const [name, text] of Object.entries(files)) {
@@ -192,4 +193,16 @@ function zipStore(files) { // uncompressed zip (enough for a tiny template)
   return Buffer.concat([...parts, cd, end]);
 }
 
-module.exports = { norm, parseCsv, parseXlsx, parseFile, analyze, merge, normalize, check, templateCsv, templateJson, templateXlsx, zipStore, csvCell, HEAD, MAX_TOTAL, MAX_Q, MAX_A };
+// generic table reader for other import modules (returns rows as arrays, or objects for JSON)
+function readTable(name, buf) {
+  const ext = (/\.([a-z0-9]+)$/i.exec(String(name || '')) || [])[1]; const e = (ext || '').toLowerCase();
+  if (!['xlsx', 'csv', 'json'].includes(e)) throw new Error('Unsupported file type. Use .xlsx, .csv or .json');
+  if (!buf || !buf.length) throw new Error('The file is empty');
+  if (e === 'xlsx') { if (buf.readUInt32LE(0) !== 0x04034b50) throw new Error('This is not a real .xlsx file (an old .xls or a renamed file?). Save it as .xlsx or .csv'); return { rows: parseXlsx(buf) }; }
+  const text = buf.toString('utf8'); if (text.includes('\u0000')) throw new Error('This file is not text. Is it really a .' + e + ' file?');
+  if (e === 'csv') return { rows: parseCsv(text) };
+  let j; try { j = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (er) { throw new Error('Invalid JSON: ' + er.message); }
+  if (j && !Array.isArray(j)) j = j.items || j.ibadat || j.records || j; if (!Array.isArray(j)) throw new Error('JSON must be a list of objects');
+  if (j.length > MAX_ROWS) throw new Error('Too many records (max ' + MAX_ROWS + ')'); return { objs: j };
+}
+module.exports = { xlsxFromHeaders, readTable, key, clean, truthy, norm, parseCsv, parseXlsx, parseFile, analyze, merge, normalize, check, templateCsv, templateJson, templateXlsx, zipStore, csvCell, HEAD, MAX_TOTAL, MAX_Q, MAX_A };
