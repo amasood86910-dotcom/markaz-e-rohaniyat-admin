@@ -181,12 +181,17 @@ const SECTIONS = {
   // global Hijri day adjustment (moon-sighting difference). Used by the app as the default for users who have not chosen their own.
   hijri_settings: (v) => { v = obj(v, 'Hijri settings'); const raw = v.adjust; const a = raw === '' || raw === undefined || raw === null ? 0 : Number(raw);
     if (!Number.isInteger(a) || a < -3 || a > 3) throw new VErr('Hijri adjustment must be a whole number from -3 to +3 days'); return { on: v.on === true, adjust: a, note: str(v.note, 300, 'Note') }; },
-  hijri_anchors: (v) => arr(v, 200, 'Hijri anchors').map((a, i) => { a = obj(a, 'Anchor'); const g = dateStr(a.g, `Anchor #${i + 1} date`); const y = Number(a.y), m = Number(a.m);
+  hijri_anchors: (v) => (arr(v, 200, 'Hijri anchors').map((a, i) => { a = obj(a, 'Anchor'); const g = dateStr(a.g, `Anchor #${i + 1} date`); const y = Number(a.y), m = Number(a.m);
     if (!g) throw new VErr(`Anchor #${i + 1}: date required`);
     if (!Number.isInteger(y) || y < 1400 || y > 1600) throw new VErr(`Anchor #${i + 1}: year 1400-1600`);
     if (!Number.isInteger(m) || m < 1 || m > 12) throw new VErr(`Anchor #${i + 1}: month 1-12`);
-    return { g, y, m }; }).sort((a, b) => (a.g < b.g ? -1 : 1)),
+    return { g, y, m }; }).sort((a, b) => (a.g < b.g ? -1 : 1))),
 };
+// Sanity check for Hijri month starts: official starts already known to the app (Ruet-e-Hilal) take part, so a wrong date cannot slip in.
+const HIJRI_KNOWN = [{ g: '2026-10-13', y: 1448, m: 5 }, { g: '2026-11-12', y: 1448, m: 6 }];
+function hijriAnchorsCheck(list) { const idx = (a) => a.y * 12 + a.m, day = (g) => Date.parse(g + 'T00:00:00Z') / 864e5;
+  const all = [...HIJRI_KNOWN]; for (const a of list) { const k = all.find((x) => idx(x) === idx(a)); if (k) { if (k.g !== a.g) throw new VErr(`Hijri anchor ${a.g} (month ${a.m}/${a.y}) conflicts with the official start of that month (${k.g}). A month start is the date of its 1st day: check the date and the month number.`); } else all.push(a); }
+  all.sort((x, y) => (x.g < y.g ? -1 : 1)); for (let i = 1; i < all.length; i++) { const dm = idx(all[i]) - idx(all[i - 1]), dd = day(all[i].g) - day(all[i - 1].g); if (dm < 1 || dd < 29 * dm || dd > 30 * dm) throw new VErr(`Hijri anchors ${all[i - 1].g} (month ${all[i - 1].m}) and ${all[i].g} (month ${all[i].m}) cannot both be right: ${dd} days between them for ${dm} month(s). A Hijri month has 29 or 30 days.`); } return list; }
 function catList(v, name) { const seen = new Set(); return arr(v, 100, name).map((c, i) => { c = obj(c, 'Category'); const L = `${name} #${i + 1}`;
   const o = { id: str(c.id, 40, L + ' id', { req: true }), ur: str(c.ur, 100, L + ' name (Urdu)'), en: str(c.en, 100, L + ' name (English)') };
   if (!/^[a-z0-9_-]{1,40}$/.test(o.id)) throw new VErr(`${L}: invalid id`);
@@ -213,4 +218,4 @@ const build = (draft, baseUrl, opt) => { // opt.keepHidden: used by the backup d
   return o;
 };
 const LIB_CATS = [{ id: 'quran', ur: 'قرآنِ مجید', en: 'Holy Quran' }, { id: 'hadith', ur: 'احادیثِ مبارکہ', en: 'Hadith' }, { id: 'duas', ur: 'دعائیں اور اذکار', en: 'Duas & Azkar' }, { id: 'tasawwuf', ur: 'تصوف و روحانیت', en: 'Tasawwuf & Spirituality' }, { id: 'fiqh', ur: 'فقہ و شرعی مسائل', en: 'Fiqh & Islamic Rulings' }, { id: 'wazaif', ur: 'وظائف و اوراد', en: 'Wazaif & Awraad' }, { id: 'seerah', ur: 'سیرت النبی ﷺ', en: 'Seerah' }, { id: 'naat', ur: 'نعت و منقبت', en: 'Naat & Manqabat' }];
-module.exports = { LIB_CATS, PAGES, LOCKABLE, VErr, SECTIONS, NAMES, DEFAULTS, clean, cleanAll, build };
+module.exports = { hijriAnchorsCheck, LIB_CATS, PAGES, LOCKABLE, VErr, SECTIONS, NAMES, DEFAULTS, clean, cleanAll, build };
