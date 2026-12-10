@@ -7,7 +7,7 @@ const { Store } = require('../src/db'), { createServer } = require('../src/serve
 const PUBLIC = { // reviewed public endpoints (the mobile app and the login page) - anything else must need a login
   'GET /content.json': 'published content (premium sections are not in it)', 'POST /api/app/activate': 'premium code', 'GET /app/private.json': 'premium content, needs member token',
   'GET /api/app/info': 'flags only', 'POST /api/app/register': 'rate limited', 'POST /api/app/verify': 'code', 'POST /api/app/resend': 'rate limited', 'POST /api/app/login': 'rate limited', 'POST /api/app/logout': 'token', 'GET /api/app/me': 'token',
-  'POST /api/app/forgot': 'rate limited', 'POST /api/app/reset': 'code', 'POST /api/app/password': 'token', 'POST /api/app/redeem': 'token', 'POST /api/app/delete': 'token+password', 'POST /api/app/pdf-link': 'token',
+  'POST /api/app/forgot': 'rate limited', 'POST /api/app/reset': 'code', 'POST /api/app/password': 'token', 'POST /api/app/redeem': 'token', 'GET /api/app/prefs': 'token', 'PUT /api/app/prefs': 'token', 'POST /api/app/logout-all': 'token', 'GET /api/app/export': 'token', 'POST /api/app/delete': 'token+password', 'POST /api/app/pdf-link': 'token',
   'GET /media/:name': 'published images', 'GET /f/:name': 'published audio/video', 'GET /health': 'ok flag', 'POST /api/login': 'rate limited', 'POST /api/login/totp': 'pending token' };
 let pass = 0, fail = 0; const t = async (n, f) => { try { await f(); pass++; console.log('  ok  ' + n); } catch (e) { fail++; console.log('FAIL  ' + n + ' :: ' + String(e.message || e).replace(/\s+/g, ' ').slice(0, 700)); } };
 (async () => {
