@@ -14,7 +14,7 @@ const backup = { enabled: !!prep.persist, info: { savedAt: 0, bytes: 0, error: '
 const files = await require('./src/files').open({ mysql: prep.persist, dir: path.join(DATA, 'files'), appKey: prep.persist ? prep.persist.key : 'local' });
 console.log('Audio/video storage: ' + (files.kind === 'mysql' ? 'MySQL (survives publish)' : 'server disk ONLY (wiped on publish; enable MySQL)'));
 const server = createServer(store, { trustProxy: process.env.TRUST_PROXY !== '0', secure: !insecure, backup, files, maxUploadMb: process.env.MAX_UPLOAD_MB, maxTotalMb: process.env.MAX_FILES_MB });
-server.headersTimeout = 15000; server.requestTimeout = 600000;
+server.headersTimeout = 15000; server.requestTimeout = 0; // no time limit: very large audio/video uploads may take long
 const port = process.env.PORT || 3000;
 server.listen(port, () => console.log(`Markaz admin listening on ${port}${insecure ? ' (INSECURE LOCAL MODE)' : ''}; admins: ${store.adminCount()}`));
 // First admin without a terminal: set ADMIN_USERNAME + ADMIN_PASSWORD once, start, then DELETE both variables.

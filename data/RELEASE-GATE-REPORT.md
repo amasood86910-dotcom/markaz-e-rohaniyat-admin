@@ -1,76 +1,80 @@
 # Release gate report
 
-Run: 2026-12-11T13:51:10.608Z
+Run: 2026-12-11T19:58:51.793Z
 
 **Verdict: PASSED**
 
 | Test | Result | Summary | Seconds |
 |---|---|---|---|
 | test/register.js | PASS | 7 passed, 0 failed | 0.0 |
-| test/run.js | PASS | 49 passed, 0 failed | 3.5 |
-| test/persist.js | PASS | 15 passed, 0 failed | 1.2 |
-| test/protect.js | PASS | 13 passed, 0 failed | 0.8 |
-| test/endpoints.js | PASS | 19 passed, 0 failed | 3.8 |
-| test/keystore.js | PASS | 7 passed, 0 failed | 0.2 |
+| test/run.js | PASS | 49 passed, 0 failed | 3.1 |
+| test/persist.js | PASS | 15 passed, 0 failed | 1.1 |
+| test/protect.js | PASS | 13 passed, 0 failed | 0.6 |
+| test/endpoints.js | PASS | 19 passed, 0 failed | 3.4 |
+| test/keystore.js | PASS | 7 passed, 0 failed | 0.3 |
 | test/faqimport.js | PASS | 26 passed, 0 failed | 1.6 |
 | test/ibadatimport.js | PASS | 19 passed, 0 failed | 2.1 |
 | test/hadeesimport.js | PASS | 8 passed, 0 failed | 0.1 |
 | test/hijri_anchors.js | PASS | 5 passed, 0 failed | 0.0 |
-| test/dmimport.js | PASS | 7 passed, 0 failed | 0.1 |
-| test/wzimport.js | PASS | 4 passed, 0 failed | 0.1 |
+| test/dmimport.js | PASS | 7 passed, 0 failed | 0.0 |
+| test/wzimport.js | PASS | 4 passed, 0 failed | 0.0 |
 | test/adimport.js | PASS | 4 passed, 0 failed | 0.0 |
 | test/anbimport.js | PASS | 6 passed, 0 failed | 0.1 |
-| test/gallery_unlimited.js | PASS | 2 passed, 0 failed | 0.0 |
-| test/migration.js | PASS | 5 passed, 0 failed | 0.2 |
+| test/gallery_unlimited.js | PASS | 2 passed, 0 failed | 0.1 |
+| test/migration.js | PASS | 5 passed, 0 failed | 0.3 |
 | test/files.js | PASS | 14 passed, 0 failed | 0.8 |
-| test/members.js | PASS | 27 passed, 0 failed | 1.0 |
-| test/library.js | PASS | 24 passed, 0 failed | 1.5 |
+| test/unlimited_upload.js | PASS | 4 passed, 0 failed | 1.3 |
+| test/members.js | PASS | 27 passed, 0 failed | 0.9 |
+| test/library.js | PASS | 24 passed, 0 failed | 1.3 |
 | test/accounts.js | PASS | 38 passed, 0 failed | 4.3 |
 | test/app_security.js | PASS | 9 passed, 0 failed | 0.9 |
 | test/fatawa.js | PASS | guards ok | 0.1 |
 | test/duas.js | PASS | 5 passed | 0.0 |
 | test/ai.js | PASS | 11 passed, 0 failed | 0.5 |
-| test/roles.js | PASS | 20 passed, 0 failed | 1.7 |
-| test/mail.js | PASS | 16 passed, 0 failed | 1.3 |
+| test/roles.js | PASS | 20 passed, 0 failed | 1.6 |
+| test/mail.js | PASS | 16 passed, 0 failed | 1.2 |
 | test/mailapi.js | PASS | 8 passed, 0 failed | 0.0 |
-| test/security.js | PASS | 17 passed, 0 failed | 4.3 |
-| test/perf.js | PASS | 14 passed, 0 failed | 3.5 |
-| test/dbaudit.js | PASS | 32 passed, 0 failed | 8.1 |
-| ../tests-admin/adm_save_ui.js | PASS | 10 passed, 0 failed | 16.4 |
+| test/security.js | PASS | 17 passed, 0 failed | 4.2 |
+| test/perf.js | PASS | 14 passed, 0 failed | 3.3 |
+| test/dbaudit.js | PASS | 32 passed, 0 failed | 7.8 |
+| ../tests-admin/adm_save_ui.js | PASS | 10 passed, 0 failed | 15.6 |
 | ../tests-admin/allsave2.js | PASS | problems: 0 of 13 | js errors: 0 [] | 41.5 |
-| ../tests-admin/adm_roles_ui.js | PASS | 8 passed, 0 failed | 7.4 |
+| ../tests-admin/adm_roles_ui.js | PASS | 8 passed, 0 failed | 7.5 |
 | ../tests-admin/adm_nav_ui.js | PASS | 8 passed, 0 failed | 8.7 |
 | ../tests-admin/adm_hijri_ui.js | PASS | 8 passed, 0 failed | 7.0 |
-| ../tests-admin/adm_messages_ui.js | PASS | 10 passed, 0 failed | 10.6 |
+| ../tests-admin/adm_messages_ui.js | PASS | 10 passed, 0 failed | 10.5 |
 | ../tests-admin/adm_bulk_ui.js | PASS | 8 passed, 0 failed | 11.9 |
-| ../tests-admin/adm_anbiya_ui.js | PASS | 7 passed, 0 failed | 8.1 |
-| ../tests-app/nav_menu_app.js | PASS | 8 passed, 0 failed | 9.9 |
-| ../tests-app/anbiya_app.js | PASS | 8 passed, 0 failed | 10.4 |
+| ../tests-admin/adm_anbiya_ui.js | PASS | 7 passed, 0 failed | 7.8 |
+| ../tests-app/nav_menu_app.js | PASS | 8 passed, 0 failed | 9.8 |
+| ../tests-app/anbiya_app.js | PASS | 8 passed, 0 failed | 10.3 |
 | ../tests-admin/adm_fatawa_clear.js | PASS | 2 passed, 0 failed | 3.1 |
 | ../tests-admin/adm_audio_ui.js | PASS | 6 passed, 0 failed | 9.6 |
-| ../tests-app/audio_app.js | PASS | 7 passed, 0 failed | 14.6 |
-| ../tests-app/hijri_maghrib.js | PASS | 6 passed, 0 failed | 13.0 |
-| ../tests-app/azan_file.js | PASS | 7 passed, 0 failed | 0.3 |
-| ../tests-app/settings_app.js | PASS | 53 passed, 0 failed | 45.4 |
+| ../tests-app/audio_app.js | PASS | 7 passed, 0 failed | 14.3 |
+| ../tests-app/hijri_maghrib.js | PASS | 6 passed, 0 failed | 13.3 |
+| ../tests-app/azan_file.js | PASS | 7 passed, 0 failed | 0.2 |
+| ../tests-app/settings_app.js | PASS | 53 passed, 0 failed | 45.1 |
+| ../tests-app/settings_unsaved_app.js | PASS | PASS | 5.8 |
+| ../tests-app/ui_changes_app.js | PASS | PASS | 2.6 |
+| ../tests-admin/adm_bulk_media.js | PASS | 3 passed, 0 failed | 8.9 |
 | ../tests-admin/adm_pdf.js | PASS | 15 passed, 0 failed | 31.0 |
-| ../tests-admin/adm_email_ui.js | PASS | 4 passed, 0 failed | 2.8 |
-| ../tests-admin/faq_ui.js | PASS | 13 passed, 0 failed | 22.9 |
-| ../tests-admin/ibadat_ui.js | PASS | 20 passed, 0 failed | 28.0 |
+| ../tests-admin/adm_email_ui.js | PASS | 4 passed, 0 failed | 2.7 |
+| ../tests-admin/faq_ui.js | PASS | 13 passed, 0 failed | 23.0 |
+| ../tests-admin/ibadat_ui.js | PASS | 20 passed, 0 failed | 27.7 |
 | ../tests-app/ibadat_app.js | PASS | 16 passed, 0 failed | 21.0 |
 | ../tests-app/hijri_app.js | PASS | 11 passed, 0 failed | 5.4 |
 | ../tests-app/faq_app.js | PASS | 10 passed, 0 failed | 16.6 |
-| ../tests-app/e2e_admin_to_app.js | PASS | 11 passed, 0 failed | 22.9 |
-| ../tests-app/prem_app.js | PASS | 12 passed, 0 failed | 8.9 |
+| ../tests-app/e2e_admin_to_app.js | PASS | 11 passed, 0 failed | 23.1 |
+| ../tests-app/prem_app.js | PASS | 12 passed, 0 failed | 8.8 |
 | ../tests-app/ci_android.js | PASS | 14 passed, 0 failed | 0.2 |
 | ../tests-app/app_persist.js | PASS | js errors 0 | 7.8 |
 | ../tests-app/fatwa_app.js | PASS | 12 passed, 0 failed | 6.8 |
-| ../tests-app/dua_app.js | PASS | 8 passed, 0 failed | 5.7 |
+| ../tests-app/dua_app.js | PASS | 8 passed, 0 failed | 5.8 |
 | ../tests-app/lib_app.js | PASS | 6 passed, 0 failed | 4.8 |
 | ../tests-app/hl.js | PASS | 11 passed, 0 failed | 5.6 |
 | ../tests-app/srch_app.js | PASS | 23 passed, 0 failed | 6.4 |
-| ../tests-app/ijar.js | PASS | PASS | 3.2 |
-| ../tests-app/xss_app.js | PASS | PASS (no script ran, no attack element reached the page) | 7.1 |
-| ../tests-app/regress_ui.js | PASS | TOTAL clicks: 960 | distinct tiles: 64 | failures: 0 | 115.8 |
+| ../tests-app/ijar.js | PASS | PASS | 3.3 |
+| ../tests-app/xss_app.js | PASS | PASS (no script ran, no attack element reached the page) | 6.8 |
+| ../tests-app/regress_ui.js | PASS | TOTAL clicks: 948 | distinct tiles: 64 | failures: 0 | 114.6 |
 
 ## Issue register (critical/high must PASS)
 

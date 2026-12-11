@@ -13,7 +13,7 @@ const SEC0 = {
 class HttpErr extends Error { constructor(s, m) { super(m); this.status = s; } }
 
 function createServer(store, opts = {}) {
-  const files = opts.files || null, MAXF = (Number(opts.maxUploadMb) || 60) * 1048576, MAXTOTAL = (Number(opts.maxTotalMb) || 800) * 1048576;
+  const files = opts.files || null, MAXF = Number(opts.maxUploadMb) > 0 ? Number(opts.maxUploadMb) * 1048576 : Infinity, MAXTOTAL = Number(opts.maxTotalMb) > 0 ? Number(opts.maxTotalMb) * 1048576 : Infinity; // no app-level size or storage cap unless MAX_UPLOAD_MB / MAX_FILES_MB are set
   const trustProxy = !!opts.trustProxy, secure = opts.secure !== false;
   const cookieName = secure ? '__Host-sid' : 'sid';
   const SEC = secure ? { ...SEC0, 'Strict-Transport-Security': 'max-age=15552000' } : SEC0; // browsers then refuse plain http for 6 months
@@ -329,16 +329,15 @@ function createServer(store, opts = {}) {
 
   // ---------- media ----------
   R('GET', '/api/media', 'editor', (c) => c.send(200, { media: store.listMedia().map((m) => ({ ...m, url: '/media/' + m.name })) }));
-  R('POST', '/api/media', 'editor', async (c) => { const b = await readJson(c.req, 5.2e6); const raw = String(b.data || '').replace(/^data:[^,]*,/, ''); if (raw.length > 4.5e6) throw new HttpErr(413, 'Image too large (max 3 MB)');
-    const buf = Buffer.from(raw, 'base64'); if (!buf.length || buf.length > 3 * 1024 * 1024) throw new HttpErr(413, 'Image must be 1 byte - 3 MB');
+  R('POST', '/api/media', 'editor', async (c) => { const b = await readJson(c.req, 2e9); const raw = String(b.data || '').replace(/^data:[^,]*,/, '');
+    const buf = Buffer.from(raw, 'base64'); if (!buf.length) throw new HttpErr(400, 'Empty image');
     const t = mediaType(buf); if (!t) throw new HttpErr(400, 'Only real JPG, PNG or WebP images are accepted');
-    if (store.mediaTotal() + buf.length > 200 * 1024 * 1024) throw new HttpErr(400, 'Media storage is full');
     const name = crypto.randomBytes(16).toString('hex') + '.' + t[1]; store.addMedia(name, t[0], buf, b.name, c.s.username); store.audit(c.s.username, 'media.upload', name, c.ip); c.send(200, { name, url: '/media/' + name }); });
   R('DELETE', '/api/media/:name', 'publisher', (c) => { if (!/^[a-f0-9]{32}\.(jpg|png|webp)$/.test(c.p.name)) throw new HttpErr(400, 'Bad name'); const used = JSON.stringify(store.getDraft().gallery).includes(c.p.name); if (used) throw new HttpErr(409, 'This image is used in the gallery draft. Remove it from the gallery first.');
     store.delMedia(c.p.name, c.s.username); store.audit(c.s.username, 'media.delete', c.p.name, c.ip); c.send(200, { ok: true }); });
 
   // ---------- audio / video files ----------
-  R('GET', '/api/files', 'editor', async (c) => { if (!files) return c.send(200, { enabled: false, files: [] }); c.send(200, { enabled: true, kind: files.kind, maxMb: MAXF / 1048576, totalMb: Math.round((await files.total()) / 1048576), capMb: MAXTOTAL / 1048576, files: (await files.list()).filter((x) => (c.url.searchParams.get('kind') === 'pdf') === (x.ext === 'pdf')).map((x) => ({ ...x, url: `/f/${x.id}.${x.ext}`, mime: F.KINDS[x.ext] })) }); });
+  R('GET', '/api/files', 'editor', async (c) => { if (!files) return c.send(200, { enabled: false, files: [] }); c.send(200, { enabled: true, kind: files.kind, maxMb: Number.isFinite(MAXF) ? MAXF / 1048576 : null, totalMb: Math.round((await files.total()) / 1048576), capMb: Number.isFinite(MAXTOTAL) ? MAXTOTAL / 1048576 : null, files: (await files.list()).filter((x) => (c.url.searchParams.get('kind') === 'pdf') === (x.ext === 'pdf')).map((x) => ({ ...x, url: `/f/${x.id}.${x.ext}`, mime: F.KINDS[x.ext] })) }); });
   const AI = require('./aiextract'); const aiFetch = opts.aiFetch || fetch, aiEnv = opts.aiEnv || process.env;
   R('GET', '/api/ai/status', 'editor', (c) => c.send(200, AI.status(aiEnv)));
   R('POST', '/api/ai/extract', 'editor', async (c) => { if (limited('A' + c.s.admin_id, 60, 3600000)) throw new HttpErr(429, 'Too many AI requests. Try again later.');

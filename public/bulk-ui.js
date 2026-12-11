@@ -32,7 +32,6 @@ async function uploadImages(fileList, onProgress) {
   const out = { urls: [], errors: [] }, files = [...fileList]; let n = 0;
   for (const f of files) { n++; if (onProgress) onProgress(n, files.length, f.name);
     if (!/^image\/(jpeg|png|webp)$/.test(f.type) && !/\.(jpe?g|png|webp)$/i.test(f.name)) { out.errors.push(`${f.name}: only JPG, PNG or WebP`); continue; }
-    if (f.size > 3 * 1048576) { out.errors.push(`${f.name}: larger than 3 MB`); continue; }
     try { const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(f); }); const r = await api('POST', '/api/media', { name: f.name, data }); out.urls.push(r.url); } catch (e) { out.errors.push(`${f.name}: ${e.message}`); } }
   return out;
 }
