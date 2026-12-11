@@ -1,0 +1,17 @@
+'use strict';
+const assert = require('node:assert/strict'); const AN = require('../src/anbimport'), C = require('../src/content');
+let pass = 0, fail = 0; const t = (n, f) => { try { f(); pass++; console.log('  ok  ' + n); } catch (e) { fail++; console.log('FAIL  ' + n + '\n      ' + (e.stack || e).split('\n').slice(0, 3).join('\n      ')); } };
+t('25 chapters Adam to Muhammad exist as DRAFT; nothing pre-filled; validator accepts them', () => { const d = C.DEFAULTS.anbiya; assert.equal(d.length, 25); assert.ok(d.every((x) => x.st === 'draft' && Object.keys(x).join() === 'name_ur,name_en,st')); assert.ok(d[0].name_en.includes('Adam') && d[24].name_ur.includes('محمد')); C.SECTIONS.anbiya(d); const o = C.build(C.cleanAll({ anbiya: d }), 'https://h', {}); assert.equal(o.anbiya.length, 0); });
+t('template has all columns incl. ayat / ahadees; xlsx is real', () => { assert.ok(AN.HEAD.includes('ayat') && AN.HEAD.includes('ahadees') && AN.HEAD.includes('nasab_urdu') && AN.HEAD.includes('refs_english')); assert.deepEqual(require('../src/faq').readTable('t.xlsx', AN.templateXlsx()).rows[0].map(String), AN.HEAD); });
+const csv = (s) => AN.parseFile('a.csv', Buffer.from(s));
+t('analyze: bad verse reference / hadith without number are invalid; new / same / conflict / repeat', () => {
+  const o = csv('name_urdu,name_english,ayat,ahadees,nasab_urdu\r\nنیا,New,2:30|ar|ur|en,Bukhari|1|Sahih|u|e,متن\r\nخراب,Bad,hello|x,,\r\nخراب2,Bad2,,Bukhari,\r\nنیا,New,,,\r\nموجود,Exists,,,نیا متن\r\n');
+  const ex = [{ name_ur: 'موجود', name_en: 'Exists', nasab_ur: 'پرانا', st: 'pub', verified: true }]; const r = AN.analyze(o, ex);
+  assert.equal(r[0].status, 'ok'); assert.equal(r[1].status, 'invalid'); assert.equal(r[2].status, 'invalid'); assert.equal(r[3].status, 'repeat'); assert.equal(r[4].status, 'conflict'); });
+t('merge: imports are always Draft; existing is NOT overwritten unless "update", and update never blanks existing text and returns the chapter to Draft', () => {
+  const ex = [{ name_ur: 'موجود', name_en: 'Exists', nasab_ur: 'پرانا', dawat_ur: 'دعوت', st: 'pub', verified: true }];
+  let m = AN.merge(ex, [{ n: 1, name_ur: 'موجود', nasab_ur: 'نیا' }]); assert.equal(m.skipped, 1); assert.equal(m.list[0].nasab_ur, 'پرانا');
+  m = AN.merge(ex, [{ n: 1, action: 'update', name_ur: 'موجود', nasab_ur: 'نیا' }, { n: 2, name_ur: 'تازہ', st: 'pub', verified: true }]); assert.equal(m.updated, 1); assert.equal(m.list[0].nasab_ur, 'نیا'); assert.equal(m.list[0].dawat_ur, 'دعوت'); assert.equal(m.list[0].st, 'draft'); assert.ok(!m.list[0].verified); assert.equal(m.list[1].st, 'draft'); assert.ok(!m.list[1].verified); C.SECTIONS.anbiya(m.list); });
+t('limit 60; duplicates cannot be created (validator too)', () => { const big = Array.from({ length: 60 }, (_, i) => ({ name_ur: 'ن' + i })); assert.throws(() => AN.merge(big, [{ name_ur: 'مزید' }]), /Too many/); assert.throws(() => C.SECTIONS.anbiya([{ name_ur: 'ا' }, { name_ur: 'ا' }]), /duplicate/); });
+t('cannot publish without the aalim-review tick; published file carries no internal flags', () => { assert.throws(() => C.SECTIONS.anbiya([{ name_ur: 'ا', st: 'pub' }]), /Reviewed by an aalim/); const o = C.build(C.cleanAll({ anbiya: [{ name_ur: 'ا', st: 'pub', verified: true }, { name_ur: 'ب', st: 'off' }] }), 'https://h', {}); assert.equal(o.anbiya.length, 1); assert.ok(!('st' in o.anbiya[0]) && !('verified' in o.anbiya[0])); });
+console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

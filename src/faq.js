@@ -170,9 +170,10 @@ const HEAD = ['question_urdu', 'question_english', 'answer_urdu', 'answer_englis
 const csvCell = (v) => /[",\n\r]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
 function templateCsv() { return '﻿' + HEAD.join(',') + '\r\n'; }
 function templateJson() { return JSON.stringify([Object.fromEntries(HEAD.map((h) => [h, h === 'enabled' ? true : '']))], null, 2); }
+const colLetter = (i) => { let n = i + 1, s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }; // A..Z, AA, AB ... (a template can have more than 26 columns)
 function xlsxFromHeaders(head) { // header row only (no sample text)
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const cells = head.map((h, i) => `<c r="${String.fromCharCode(65 + i)}1" t="inlineStr"><is><t>${esc(h)}</t></is></c>`).join('');
+  const cells = head.map((h, i) => `<c r="${colLetter(i)}1" t="inlineStr"><is><t>${esc(h)}</t></is></c>`).join('');
   const files = { '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
     '_rels/.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
     'xl/workbook.xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="FAQ" sheetId="1" r:id="rId1"/></sheets></workbook>',
