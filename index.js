@@ -4,7 +4,14 @@ const { Store } = require('./src/db'), { createServer } = require('./src/server'
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA, { recursive: true });
 (async () => {
-const prep = await prepare(DATA); console.log(prep.note);
+let prep = await prepare(DATA);
+// MySQL is configured but cannot be reached (host waking up, brief outage): do NOT start with an empty disk, that is what made photos / audio look "removed" and lost new uploads.
+if (process.env.DB_HOST && !prep.persist && process.env.ALLOW_START_WITHOUT_MYSQL !== '1') {
+  const tries = Number(process.env.MYSQL_RETRIES) || 8, wait = Number(process.env.MYSQL_RETRY_MS) || 8000;
+  for (let i = 1; i <= tries && !prep.persist; i++) { console.log(`MySQL is not reachable yet (${prep.note}) - retry ${i}/${tries}`); await new Promise((r) => setTimeout(r, wait)); prep = await prepare(DATA); }
+  if (!prep.persist) { console.error('STOPPED: MySQL is configured (DB_HOST) but cannot be reached, so the panel will not start with an empty disk (new uploads would be lost and existing media would look deleted). Last reason: ' + prep.note + ' Check DB_HOST / DB_USER / DB_PASSWORD / DB_NAME, then restart. (Set ALLOW_START_WITHOUT_MYSQL=1 only to start without MySQL on purpose.)'); process.exit(1); }
+}
+console.log(prep.note);
 let key; try { key = await require('./src/keystore').resolveKey({ dataDir: DATA, dbFile: path.join(DATA, 'markaz.db'), persist: prep.persist }); } catch (e) { console.error('STOPPED: ' + e.message); process.exit(1); }
 const baseUrl = process.env.PUBLIC_URL || '';
 const store = Store(path.join(DATA, 'markaz.db'), { keyHex: key, baseUrl });
@@ -13,7 +20,7 @@ const insecure = process.env.ALLOW_INSECURE_HTTP === '1'; // local testing only
 const backup = { enabled: !!prep.persist, info: { savedAt: 0, bytes: 0, error: '' }, now: async () => {} };
 const files = await require('./src/files').open({ mysql: prep.persist, dir: path.join(DATA, 'files'), appKey: prep.persist ? prep.persist.key : 'local' });
 console.log('Audio/video storage: ' + (files.kind === 'mysql' ? 'MySQL (survives publish)' : 'server disk ONLY (wiped on publish; enable MySQL)'));
-const server = createServer(store, { trustProxy: process.env.TRUST_PROXY !== '0', secure: !insecure, backup, files, maxUploadMb: process.env.MAX_UPLOAD_MB, maxTotalMb: process.env.MAX_FILES_MB });
+const server = createServer(store, { trustProxy: process.env.TRUST_PROXY !== '0', secure: !insecure, backup, files, persist: prep.persist, maxUploadMb: process.env.MAX_UPLOAD_MB, maxTotalMb: process.env.MAX_FILES_MB });
 server.headersTimeout = 15000; server.requestTimeout = 0; // no time limit: very large audio/video uploads may take long
 const port = process.env.PORT || 3000;
 server.listen(port, () => console.log(`Markaz admin listening on ${port}${insecure ? ' (INSECURE LOCAL MODE)' : ''}; admins: ${store.adminCount()}`));

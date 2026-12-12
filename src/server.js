@@ -322,7 +322,15 @@ function createServer(store, opts = {}) {
   R('GET', '/api/versions', 'editor', (c) => c.send(200, { versions: store.versions() }));
   R('POST', '/api/versions/:id/rollback', 'publisher', (c) => { const id = store.rollback(Number(c.p.id), c.s.username); store.audit(c.s.username, 'rollback', `to v${c.p.id} -> v${id}`, c.ip); c.send(200, { id, status: store.status() }); });
   R('GET', '/api/versions/:id/download', 'editor', (c) => { const v = store.version(Number(c.p.id)); if (!v) throw new HttpErr(404, 'Not found'); c.send(200, v.output_json, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="content-v${v.id}.json"` }); });
-  R('GET', '/api/backup-status', 'publisher', (c) => c.send(200, { ...(opts.backup && opts.backup.enabled ? { enabled: true, ...opts.backup.info } : { enabled: false }), filesKind: files ? files.kind : 'none' }));
+  R('GET', '/api/backup-status', 'publisher', async (c) => { const o = { ...(opts.backup && opts.backup.enabled ? { enabled: true, ...opts.backup.info } : { enabled: false }), filesKind: files ? files.kind : 'none' };
+    // data of this site filed under ANOTHER copy name (address / SNAPSHOT_KEY changed) looks "deleted" but is still in MySQL: say so, with the name to use
+    try { const P = opts.persist; if (P && P.pool) { const [fl] = await P.pool.query('SELECT app, COUNT(*) AS c FROM markaz_files WHERE app <> ? GROUP BY app', [P.key]); const [sn] = await P.pool.query("SELECT k, LENGTH(bytes) AS n FROM markaz_snapshots WHERE k NOT LIKE '%#%' AND k NOT LIKE '%~prev' AND k <> ?", [P.key]); o.current = P.key; o.otherFiles = fl.map((r) => ({ key: r.app, count: Number(r.c) })); o.otherCopies = sn.map((r) => ({ key: r.k, bytes: Number(r.n) })); } } catch {}
+    c.send(200, o); });
+  // Shows every copy that exists in MySQL, so data that "disappeared" because the copy name changed (PUBLIC_URL / SNAPSHOT_KEY) can be found again.
+  R('GET', '/api/storage-report', 'publisher', async (c) => { const P = opts.persist; if (!P || !P.pool) return c.send(200, { enabled: false });
+    const [snaps] = await P.pool.query("SELECT k, saved_at, LENGTH(bytes) AS n FROM markaz_snapshots WHERE k NOT LIKE '%#%' ORDER BY saved_at DESC LIMIT 50");
+    let fl = []; try { [fl] = await P.pool.query('SELECT app, COUNT(*) AS c, COALESCE(SUM(size),0) AS s, MAX(saved_at) AS m FROM markaz_files GROUP BY app'); } catch {}
+    c.send(200, { enabled: true, current: P.key, copies: snaps.map((r) => ({ key: r.k, savedAt: Number(r.saved_at), bytes: Number(r.n) })), files: fl.map((r) => ({ key: r.app, count: Number(r.c), bytes: Number(r.s), newest: Number(r.m) })) }); });
   R('POST', '/api/backup-now', 'publisher', async (c) => { if (!opts.backup || !opts.backup.enabled) throw new HttpErr(400, 'MySQL backup is not enabled on this server'); await opts.backup.now(); store.audit(c.s.username, 'backup.now', '', c.ip); c.send(200, { enabled: true, ...opts.backup.info }); });
   R('POST', '/api/import', 'publisher', async (c) => { const b = await readJson(c.req, 2e9); const o = b.content; if (!o || typeof o !== 'object' || Array.isArray(o)) throw new HttpErr(400, 'This is not a backup file');
     const known = C.NAMES.filter((n) => o[n] !== undefined); if (!known.length) throw new HttpErr(400, 'No content found in this file');

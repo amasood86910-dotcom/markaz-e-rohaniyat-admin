@@ -50,3 +50,10 @@ nav.side a:focus-visible,button:focus-visible,.sec:focus-visible,input:focus-vis
 .secbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.secbar h2{margin:0}.secbar input{flex:1 1 240px;max-width:420px}
 header.top{flex-wrap:wrap}
 @media (max-width:640px){main{padding:10px}header.top b{font-size:.95rem}.grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}.row{flex-wrap:wrap}table{display:block;overflow-x:auto}}
+.wrap{white-space:pre-wrap}
+
+.rich{min-height:120px;border:1px solid #c9c2ad;border-radius:8px;padding:10px;background:#fff;line-height:2;overflow:auto}
+.rich:focus{outline:2px solid #1f6f50}
+.hide{display:none}
+.rich-tb{margin:6px 0;flex-wrap:wrap}
+.rich-src{width:100%;min-height:140px}
