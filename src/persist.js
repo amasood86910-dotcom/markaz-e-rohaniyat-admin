@@ -24,14 +24,26 @@ async function openMysql(env = process.env, driver) {
       const c1 = await pool.getConnection(), c2 = await pool.getConnection(); c1.release(); c2.release(); // two real logins, as later saves will use
       return {
         enabled: true, mode, key, pool,
+        // A big database copy is stored as 2 MB pieces (hosting MySQL often limits one statement to 4-16 MB, which silently stopped backups once uploaded photos made the copy large).
+        async unpack(row) { const b = Buffer.from(row.bytes); if (b.subarray(0, 9).toString('latin1') !== 'MKPARTS1:') return { savedAt: Number(row.saved_at), bytes: b };
+          const m = JSON.parse(b.subarray(9).toString('utf8')); const parts = []; for (let i = 0; i < m.n; i++) { const [r] = await pool.query('SELECT bytes FROM markaz_snapshots WHERE k = ?', [m.id + '.' + i]); if (!r || !r[0]) throw new Error('backup piece ' + i + ' of ' + m.n + ' is missing'); parts.push(Buffer.from(r[0].bytes)); }
+          const all = Buffer.concat(parts); if (all.length !== m.size) throw new Error('backup pieces do not add up'); return { savedAt: Number(row.saved_at), bytes: all }; },
         async load() { let [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshots WHERE k = ?', [key]);
           if (!r || !r[0]) { try { [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshot WHERE id = 1'); } catch { r = []; } } // copy made by the first version of this feature
-          return r && r[0] ? { savedAt: Number(r[0].saved_at), bytes: Buffer.from(r[0].bytes) } : null; },
+          return r && r[0] ? await this.unpack(r[0]) : null; },
         async peek() { const [r] = await pool.query('SELECT saved_at FROM markaz_snapshots WHERE k = ?', [key]); return r && r[0] ? Number(r[0].saved_at) : 0; },
-        async loadPrev() { const [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshots WHERE k = ?', [key + '~prev']); return r && r[0] ? { savedAt: Number(r[0].saved_at), bytes: Buffer.from(r[0].bytes) } : null; },
+        async loadPrev() { const [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshots WHERE k = ?', [key + '~prev']); return r && r[0] ? await this.unpack(r[0]) : null; },
         // Keeps one older restore point: before the current copy is replaced, a copy that is at least 10 minutes old is moved to "<key>~prev".
         async save(buf) { const now = Date.now(); try { await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) SELECT ?, saved_at, bytes FROM markaz_snapshots WHERE k = ? AND saved_at < ?', [key + '~prev', key, now - 600000]); } catch {}
-          await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) VALUES (?, ?, ?)', [key, now, buf]); return now; },
+          const PIECE = 2097152;
+          if (buf.length <= PIECE || key.length > 20) { await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) VALUES (?, ?, ?)', [key, now, buf]); return now; }
+          const id = key + '#' + String(now % 1e7).padStart(7, '0'), n = Math.ceil(buf.length / PIECE); // new piece set; the old one stays valid until the marker below switches over
+          for (let i = 0; i < n; i++) await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) VALUES (?, ?, ?)', [id + '.' + i, now, buf.subarray(i * PIECE, (i + 1) * PIECE)]);
+          await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) VALUES (?, ?, ?)', [key, now, Buffer.concat([Buffer.from('MKPARTS1:'), Buffer.from(JSON.stringify({ id, n, size: buf.length }))])]);
+          try { // forget piece sets that neither the current copy nor the older restore point uses
+            const live = new Set(); for (const kk of [key, key + '~prev']) { const [r] = await pool.query('SELECT bytes FROM markaz_snapshots WHERE k = ?', [kk]); if (r && r[0]) { const b = Buffer.from(r[0].bytes); if (b.subarray(0, 9).toString('latin1') === 'MKPARTS1:') live.add(JSON.parse(b.subarray(9).toString('utf8')).id); } }
+            const [ks] = await pool.query('SELECT k FROM markaz_snapshots WHERE k LIKE ?', [key + '#%']); for (const r of ks || []) if (!live.has(String(r.k).replace(/\.\d+$/, ''))) await pool.execute('DELETE FROM markaz_snapshots WHERE k = ?', [r.k]); } catch {}
+          return now; },
         // The encryption key of the stored 2-step secrets is kept next to the data copy so a restore can never produce unreadable secrets. Never overwritten.
         async loadKey() { await pool.query('CREATE TABLE IF NOT EXISTS markaz_keys (k VARCHAR(32) NOT NULL PRIMARY KEY, kv VARCHAR(128) NOT NULL)'); const [r] = await pool.query('SELECT kv FROM markaz_keys WHERE k = ?', [key]); return r && r[0] ? String(r[0].kv) : null; },
         async saveKey(hex) { await pool.query('CREATE TABLE IF NOT EXISTS markaz_keys (k VARCHAR(32) NOT NULL PRIMARY KEY, kv VARCHAR(128) NOT NULL)'); await pool.execute('INSERT IGNORE INTO markaz_keys (k, kv) VALUES (?, ?)', [key, hex]); },
