@@ -34,11 +34,14 @@ async function openMysql(env = process.env, driver) {
         async peek() { const [r] = await pool.query('SELECT saved_at FROM markaz_snapshots WHERE k = ?', [key]); return r && r[0] ? Number(r[0].saved_at) : 0; },
         async loadPrev() { const [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshots WHERE k = ?', [key + '~prev']); return r && r[0] ? await this.unpack(r[0]) : null; },
         // Keeps one older restore point: before the current copy is replaced, a copy that is at least 10 minutes old is moved to "<key>~prev".
-        async save(buf) { const now = Date.now(); try { await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) SELECT ?, saved_at, bytes FROM markaz_snapshots WHERE k = ? AND saved_at < ?', [key + '~prev', key, now - 600000]); } catch {}
+        async save(buf) { return this.saveSrc({ size: buf.length, whole: () => buf, piece: (i, P) => buf.subarray(i * P, (i + 1) * P) }); },
+        // big databases: read the temp copy piece by piece from disk instead of loading it all into memory
+        async saveFile(file) { const fd = fs.openSync(file, 'r'); const size = fs.fstatSync(fd).size; try { return await this.saveSrc({ size, whole: () => { const b = Buffer.alloc(size); fs.readSync(fd, b, 0, size, 0); return b; }, piece: (i, P) => { const n = Math.min(P, size - i * P), b = Buffer.alloc(n); fs.readSync(fd, b, 0, n, i * P); return b; } }); } finally { fs.closeSync(fd); } },
+        async saveSrc(src) { const buf = { length: src.size }; const now = Date.now(); try { await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) SELECT ?, saved_at, bytes FROM markaz_snapshots WHERE k = ? AND saved_at < ?', [key + '~prev', key, now - 600000]); } catch {}
           const PIECE = 2097152;
-          if (buf.length <= PIECE || key.length > 20) { await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) VALUES (?, ?, ?)', [key, now, buf]); return now; }
+          if (buf.length <= PIECE || key.length > 20) { await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) VALUES (?, ?, ?)', [key, now, src.whole()]); return now; }
           const id = key + '#' + String(now % 1e7).padStart(7, '0'), n = Math.ceil(buf.length / PIECE); // new piece set; the old one stays valid until the marker below switches over
-          for (let i = 0; i < n; i++) await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) VALUES (?, ?, ?)', [id + '.' + i, now, buf.subarray(i * PIECE, (i + 1) * PIECE)]);
+          for (let i = 0; i < n; i++) await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) VALUES (?, ?, ?)', [id + '.' + i, now, src.piece(i, PIECE)]);
           await pool.execute('REPLACE INTO markaz_snapshots (k, saved_at, bytes) VALUES (?, ?, ?)', [key, now, Buffer.concat([Buffer.from('MKPARTS1:'), Buffer.from(JSON.stringify({ id, n, size: buf.length }))])]);
           try { // forget piece sets that neither the current copy nor the older restore point uses
             const live = new Set(); for (const kk of [key, key + '~prev']) { const [r] = await pool.query('SELECT bytes FROM markaz_snapshots WHERE k = ?', [kk]); if (r && r[0]) { const b = Buffer.from(r[0].bytes); if (b.subarray(0, 9).toString('latin1') === 'MKPARTS1:') live.add(JSON.parse(b.subarray(9).toString('utf8')).id); } }
@@ -101,8 +104,7 @@ function startSnapshots(store, persist, dataDir, { every = 15000, log = console.
       const cur = await persist.peek(); // has another running copy saved to the same backup since we did?
       if (cur && cur > mine) { info.conflict = true; info.error = 'NOT SAVED: another running copy (preview/live?) saved to the same MySQL backup after this one. This copy refused to overwrite it. Restart this app to load the newer data, and give preview and live different PUBLIC_URL (or SNAPSHOT_KEY) values.'; log('MySQL backup: ' + info.error); return; }
       fs.rmSync(tmp, { force: true }); store.db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`); const bad = verifySnapshot(tmp); if (bad) { fs.rmSync(tmp, { force: true }); info.error = 'NOT SAVED: the copy failed its own check (' + bad + '). The existing backup was left untouched.'; log('MySQL backup: ' + info.error); return; }
-      const buf = fs.readFileSync(tmp); fs.rmSync(tmp, { force: true });
-      const at = await persist.save(buf); mine = Number(at) || Date.now(); writeSync(dataDir, mine); last = tc; info.savedAt = mine; info.bytes = buf.length; info.error = ''; info.conflict = false;
+      const bsz = fs.statSync(tmp).size; const at = persist.saveFile ? await persist.saveFile(tmp) : await persist.save(fs.readFileSync(tmp)); fs.rmSync(tmp, { force: true }); mine = Number(at) || Date.now(); writeSync(dataDir, mine); last = tc; info.savedAt = mine; info.bytes = bsz; info.error = ''; info.conflict = false;
     } catch (e) { info.error = String(e.code || e.message); log('MySQL backup failed: ' + info.error); } finally { busy = false; }
   };
   timer = setInterval(() => once(false), every); timer.unref();

@@ -27,10 +27,16 @@ async function open({ mysql, dir, appKey }) {
       async put(m, buf) { await P.execute('INSERT INTO markaz_files (id, app, ext, orig, size, by_user, saved_at) VALUES (?,?,?,?,?,?,?)', [m.id, appKey, m.ext, m.orig, buf.length, m.by, Date.now()]);
         try { for (let i = 0, n = 0; i < buf.length; i += CH, n++) await P.execute('INSERT INTO markaz_file_chunks (id, idx, bytes) VALUES (?,?,?)', [m.id, n, buf.subarray(i, i + CH)]); }
         catch (e) { await this.del(m.id); throw e; } },
+      // streaming write for very large restores: nothing larger than one 1 MB chunk is held in memory; the file only becomes visible (meta row) after the last chunk
+      async putStream(m) { await P.execute('DELETE FROM markaz_file_chunks WHERE id = ?', [m.id]); let acc = [], accN = 0, n = 0, total = 0; const self = this;
+        const flush = async () => { if (!accN) return; const b = acc.length > 1 ? Buffer.concat(acc) : acc[0]; acc = []; accN = 0; await P.execute('INSERT INTO markaz_file_chunks (id, idx, bytes) VALUES (?,?,?)', [m.id, n++, b]); };
+        return { async write(b) { total += b.length; acc.push(b); accN += b.length; if (accN >= CH) { const all = Buffer.concat(acc); acc = []; accN = 0; let o = 0; for (; all.length - o >= CH; o += CH) await P.execute('INSERT INTO markaz_file_chunks (id, idx, bytes) VALUES (?,?,?)', [m.id, n++, all.subarray(o, o + CH)]); if (o < all.length) { acc.push(all.subarray(o)); accN = all.length - o; } } },
+          async finish() { await flush(); await P.execute('INSERT INTO markaz_files (id, app, ext, orig, size, by_user, saved_at) VALUES (?,?,?,?,?,?,?)', [m.id, appKey, m.ext, m.orig, total, m.by, Date.now()]); },
+          async abort() { await self.del(m.id).catch(() => {}); } }; },
       async info(id) { const [r] = await P.execute('SELECT id, ext, orig, size, by_user, saved_at FROM markaz_files WHERE id = ?', [id]); return r[0] ? { id: r[0].id, ext: r[0].ext, orig: r[0].orig, size: Number(r[0].size), by: r[0].by_user, at: Number(r[0].saved_at) } : null; },
       async range(id, s, e) { const [r] = await P.execute('SELECT idx, bytes FROM markaz_file_chunks WHERE id = ? AND idx BETWEEN ? AND ? ORDER BY idx', [id, Math.floor(s / CH), Math.floor(e / CH)]);
         const all = Buffer.concat(r.map((x) => Buffer.from(x.bytes))); const off = Math.floor(s / CH) * CH; return all.subarray(s - off, e - off + 1); },
-      async list() { const [r] = await P.execute('SELECT id, ext, orig, size, by_user, saved_at FROM markaz_files WHERE app = ? ORDER BY saved_at DESC LIMIT 2000', [appKey]); return r.map((x) => ({ id: x.id, ext: x.ext, orig: x.orig, size: Number(x.size), by: x.by_user, at: Number(x.saved_at) })); },
+      async list(o) { const [r] = await P.execute('SELECT id, ext, orig, size, by_user, saved_at FROM markaz_files WHERE app = ? ORDER BY saved_at DESC' + (o && o.all ? '' : ' LIMIT 2000'), [appKey]); return r.map((x) => ({ id: x.id, ext: x.ext, orig: x.orig, size: Number(x.size), by: x.by_user, at: Number(x.saved_at) })); },
       async total() { const [r] = await P.execute('SELECT COALESCE(SUM(size),0) s FROM markaz_files WHERE app = ?', [appKey]); return Number(r[0].s); },
       async del(id) { await P.execute('DELETE FROM markaz_file_chunks WHERE id = ?', [id]); await P.execute('DELETE FROM markaz_files WHERE id = ?', [id]); } };
   }
@@ -38,6 +44,8 @@ async function open({ mysql, dir, appKey }) {
   const meta = (id) => { try { return JSON.parse(fs.readFileSync(path.join(dir, id + '.json'), 'utf8')); } catch { return null; } };
   return { kind: 'disk',
     async put(m, buf) { fs.writeFileSync(path.join(dir, m.id + '.bin'), buf); fs.writeFileSync(path.join(dir, m.id + '.json'), JSON.stringify({ id: m.id, ext: m.ext, orig: m.orig, size: buf.length, by: m.by, at: Date.now() })); },
+    async putStream(m) { const bin = path.join(dir, m.id + '.bin'); const fd = fs.openSync(bin, 'w'); let total = 0; let closed = false; const close = () => { if (!closed) { closed = true; fs.closeSync(fd); } };
+      return { async write(b) { fs.writeSync(fd, b, 0, b.length); total += b.length; }, async finish() { close(); fs.writeFileSync(path.join(dir, m.id + '.json'), JSON.stringify({ id: m.id, ext: m.ext, orig: m.orig, size: total, by: m.by, at: Date.now() })); }, async abort() { try { close(); } catch {} fs.rmSync(bin, { force: true }); } }; },
     async info(id) { return meta(id); },
     async range(id, s, e) { const fd = fs.openSync(path.join(dir, id + '.bin'), 'r'); try { const b = Buffer.alloc(e - s + 1); fs.readSync(fd, b, 0, b.length, s); return b; } finally { fs.closeSync(fd); } },
     async list() { return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => meta(f.slice(0, -5))).filter(Boolean).sort((a, b) => b.at - a.at); },

@@ -332,30 +332,36 @@ function createServer(store, opts = {}) {
     let fl = []; try { [fl] = await P.pool.query('SELECT app, COUNT(*) AS c, COALESCE(SUM(size),0) AS s, MAX(saved_at) AS m FROM markaz_files GROUP BY app'); } catch {}
     c.send(200, { enabled: true, current: P.key, copies: snaps.map((r) => ({ key: r.k, savedAt: Number(r.saved_at), bytes: Number(r.n) })), files: fl.map((r) => ({ key: r.app, count: Number(r.c), bytes: Number(r.s), newest: Number(r.m) })) }); });
   R('POST', '/api/backup-now', 'publisher', async (c) => { if (!opts.backup || !opts.backup.enabled) throw new HttpErr(400, 'MySQL backup is not enabled on this server'); await opts.backup.now(); store.audit(c.s.username, 'backup.now', '', c.ip); c.send(200, { enabled: true, ...opts.backup.info }); });
-  R('POST', '/api/import', 'publisher', async (c) => { const b = await readJson(c.req, 2e9); const o = b.content; if (!o || typeof o !== 'object' || Array.isArray(o)) throw new HttpErr(400, 'This is not a backup file');
+  R('POST', '/api/import', 'publisher', async (c) => { const b = await readJson(c.req, 450e6); const o = b.content; if (!o || typeof o !== 'object' || Array.isArray(o)) throw new HttpErr(400, 'This is not a backup file');
     const known = C.NAMES.filter((n) => o[n] !== undefined); if (!known.length) throw new HttpErr(400, 'No content found in this file');
     for (const n of known) o[n] = relLinks(o[n]);
     store.importAll(o, c.s.username); let imgs = 0, skipped = 0;
     for (const m of Array.isArray(o.__media) ? o.__media : []) { try { if (!m || !/^[a-f0-9]{32}\.(jpg|png|webp)$/.test(String(m.name))) { skipped++; continue; } const buf = Buffer.from(String(m.b64 || ''), 'base64'); const t = mediaType(buf); if (!buf.length || !t || !String(m.name).endsWith('.' + t[1])) { skipped++; continue; } if (!store.getMedia(m.name)) { store.addMedia(m.name, t[0], buf, m.orig, c.s.username); imgs++; } } catch { skipped++; } }
     store.audit(c.s.username, 'import', known.length + ' sections and ' + imgs + ' images restored from a backup file', c.ip); c.send(200, { ok: true, sections: known.length, images: imgs, imagesSkipped: skipped, status: store.status() }); });
   // Full backup: all draft content PLUS the gallery/other images themselves (the plain export only lists image names, so a restore on a new install lost the pictures)
-  R('GET', '/api/export-full', 'editor', (c) => { const o = store.preview({ keepHidden: true }); o.__media = store.listMedia().map((m) => { const r = store.getMedia(m.name); return { name: m.name, mime: m.mime, orig: m.orig || '', b64: Buffer.from(r.data).toString('base64') }; }); c.send(200, JSON.stringify(o), { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="markaz-full-backup.json"' }); });
+  R('GET', '/api/export-full', 'editor', (c) => { if (store.mediaBytes() > 80e6) throw new HttpErr(413, 'The images are too big for a single .json file (over 80 MB). Use "Download COMPLETE backup" (.mkbk): it streams everything.'); const o = store.preview({ keepHidden: true }); o.__media = store.listMedia().map((m) => { const r = store.getMedia(m.name); return { name: m.name, mime: m.mime, orig: m.orig || '', b64: Buffer.from(r.data).toString('base64') }; }); c.send(200, JSON.stringify(o), { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="markaz-full-backup.json"' }); });
   // COMPLETE backup: one streamed file (.mkbk) holding every image, every audio / video / PDF file and all draft content. Nothing is held in memory but one file at a time.
   // Layout: "MKBK1\n" then records [4-byte header length][header JSON][data bytes]; types media, file, content, end (content is applied last, only if the file is complete).
   R('GET', '/api/backup-all', 'editor', async (c) => { const res = c.res; res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="markaz-complete-backup-' + new Date().toISOString().slice(0, 10) + '.mkbk"', 'Cache-Control': 'no-store' });
     const w = (b) => res.write(b) ? null : new Promise((ok) => res.once('drain', ok)); const rec = (h, data) => { const hb = Buffer.from(JSON.stringify({ ...h, len: data ? data.length : 0 })), l = Buffer.alloc(4); l.writeUInt32BE(hb.length); return Buffer.concat([l, hb]); };
     try { await w('MKBK1\n');
       for (const m of store.listMedia()) { const r = store.getMedia(m.name), d = Buffer.from(r.data); await w(rec({ t: 'media', name: m.name, mime: m.mime, orig: m.orig || '' }, d)); await w(d); }
-      let nf = 0; if (files) for (const f of await files.list()) { const hb = rec({ t: 'file', id: f.id, ext: f.ext, orig: f.orig || '' }, { length: f.size }); await w(hb); for (let o = 0; o < f.size; o += 4194304) await w(await files.range(f.id, o, Math.min(o + 4194304, f.size) - 1)); nf++; }
+      let nf = 0; if (files) for (const f of await files.list({ all: true })) { const hb = rec({ t: 'file', id: f.id, ext: f.ext, orig: f.orig || '' }, { length: f.size }); await w(hb); for (let o = 0; o < f.size; o += 4194304) await w(await files.range(f.id, o, Math.min(o + 4194304, f.size) - 1)); nf++; }
       const cj = Buffer.from(JSON.stringify(store.preview({ keepHidden: true }))); await w(rec({ t: 'content' }, cj)); await w(cj); await w(rec({ t: 'end', files: nf })); store.audit(c.s.username, 'backup.complete', nf + ' files', c.ip); res.end(); }
     catch (e) { res.destroy(e); } });
   R('POST', '/api/restore-all', 'publisher', async (c) => { const it = c.req[Symbol.asyncIterator](); let buf = Buffer.alloc(0), done = false;
     const need = async (n) => { const parts = [buf]; let have = buf.length; while (have < n && !done) { const r = await it.next(); if (r.done) { done = true; break; } parts.push(r.value); have += r.value.length; } const all = parts.length > 1 ? Buffer.concat(parts) : buf; if (all.length < n) throw new HttpErr(400, 'This backup file is incomplete (cut short). Nothing from the text content was applied.'); buf = all.subarray(n); return all.subarray(0, n); };
+    // up to `max` bytes without gluing pieces together (used for big files, so memory stays small)
+    const pull = async (max) => { if (!buf.length) { const r = await it.next(); if (r.done) { done = true; throw new HttpErr(400, 'This backup file is incomplete (cut short). Nothing from the text content was applied.'); } buf = r.value; } const out = buf.subarray(0, max); buf = buf.subarray(out.length); return out; };
     if ((await need(6)).toString('latin1') !== 'MKBK1\n') throw new HttpErr(400, 'This is not a complete-backup (.mkbk) file');
     let imgs = 0, fls = 0, skipped = 0, content = null, ended = false;
-    while (!ended) { const hl = (await need(4)).readUInt32BE(0); if (hl > 65536) throw new HttpErr(400, 'Damaged backup file'); const h = JSON.parse((await need(hl)).toString('utf8')); const data = h.len ? await need(h.len) : Buffer.alloc(0);
+    while (!ended) { const hl = (await need(4)).readUInt32BE(0); if (hl > 65536) throw new HttpErr(400, 'Damaged backup file'); const h = JSON.parse((await need(hl)).toString('utf8')); if (h.t === 'file') { // streamed: a 500 MB video never sits in memory
+        let left = Number(h.len) || 0; const head = left ? await need(Math.min(4096, left)) : Buffer.alloc(0); left -= head.length; const ext = F.sniff(head); let w = null;
+        if (files && /^[a-f0-9]{32}$/.test(String(h.id)) && ext && ext === h.ext && !(await files.info(h.id))) w = await files.putStream({ id: h.id, ext, orig: String(h.orig || '').slice(0, 150), by: c.s.username });
+        try { if (w) await w.write(head); while (left > 0) { const part = await pull(Math.min(left, 4 * 1048576)); left -= part.length; if (w) await w.write(part); } if (w) await w.finish(); } catch (e) { if (w) await w.abort(); throw e; }
+        if (w) fls++; else if (!(files && /^[a-f0-9]{32}$/.test(String(h.id)) && ext && ext === h.ext)) skipped++; continue; }
+      const data = h.len ? await need(h.len) : Buffer.alloc(0);
       if (h.t === 'media') { const t = mediaType(data); if (/^[a-f0-9]{32}\.(jpg|png|webp)$/.test(String(h.name)) && t && String(h.name).endsWith('.' + t[1])) { if (!store.getMedia(h.name)) { store.addMedia(h.name, t[0], data, h.orig, c.s.username); imgs++; } } else skipped++; }
-      else if (h.t === 'file') { const ext = F.sniff(data); if (files && /^[a-f0-9]{32}$/.test(String(h.id)) && ext && ext === h.ext) { if (!(await files.info(h.id))) { await files.put({ id: h.id, ext, orig: String(h.orig || '').slice(0, 150), by: c.s.username }, data); fls++; } } else skipped++; }
       else if (h.t === 'content') content = JSON.parse(data.toString('utf8'));
       else if (h.t === 'end') ended = true; else throw new HttpErr(400, 'Unknown record in backup file'); }
     let sections = 0; if (content && typeof content === 'object') { const known = C.NAMES.filter((n) => content[n] !== undefined); for (const n of known) content[n] = relLinks(content[n]); store.importAll(content, c.s.username); sections = known.length; }
@@ -364,8 +370,9 @@ function createServer(store, opts = {}) {
 
   // ---------- media ----------
   R('GET', '/api/media', 'editor', (c) => c.send(200, { media: store.listMedia().map((m) => ({ ...m, url: '/media/' + m.name })) }));
-  R('POST', '/api/media', 'editor', async (c) => { const b = await readJson(c.req, 2e9); const raw = String(b.data || '').replace(/^data:[^,]*,/, '');
+  R('POST', '/api/media', 'editor', async (c) => { const b = await readJson(c.req, 150e6); const raw = String(b.data || '').replace(/^data:[^,]*,/, '');
     const buf = Buffer.from(raw, 'base64'); if (!buf.length) throw new HttpErr(400, 'Empty image');
+    const IMGMAX = (Number(process.env.MAX_IMAGES_MB) || 200) * 1048576; if (store.mediaBytes() + buf.length > IMGMAX) throw new HttpErr(413, `Gallery images are kept inside the database, which is saved to MySQL as a whole. They would exceed ${IMGMAX / 1048576} MB in total. Make the pictures smaller (about 1 MB each is plenty for a phone) or delete old ones. Audio, video and PDF files have no such limit.`);
     const t = mediaType(buf); if (!t) throw new HttpErr(400, 'Only real JPG, PNG or WebP images are accepted');
     const name = crypto.randomBytes(16).toString('hex') + '.' + t[1]; store.addMedia(name, t[0], buf, b.name, c.s.username); store.audit(c.s.username, 'media.upload', name, c.ip); c.send(200, { name, url: '/media/' + name }); });
   R('DELETE', '/api/media/:name', 'publisher', (c) => { if (!/^[a-f0-9]{32}\.(jpg|png|webp)$/.test(c.p.name)) throw new HttpErr(400, 'Bad name'); const used = JSON.stringify(store.getDraft().gallery).includes(c.p.name); if (used) throw new HttpErr(409, 'This image is used in the gallery draft. Remove it from the gallery first.');
@@ -380,10 +387,18 @@ function createServer(store, opts = {}) {
     store.audit(c.s.username || 'admin', 'ai.extract', r.kind + ' · ' + r.text.length + ' chars', c.ip); c.send(200, r); });
   R('POST', '/api/files', 'editor', async (c) => { if (!files) throw new HttpErr(400, 'File storage is not available'); if (limited('U' + c.s.admin_id, 400, 3600000)) throw new HttpErr(429, 'Too many uploads. Try again later.');
     const len = Number(c.req.headers['content-length'] || 0); if (len > MAXF) { throw new HttpErr(413, `File too large (max ${MAXF / 1048576} MB). Use a YouTube / Drive link for bigger videos.`); }
-    const buf = await readBody(c.req, MAXF); const ext = F.sniff(buf); const wantPdf = c.url.searchParams.get('want') === 'pdf'; if (wantPdf ? ext !== 'pdf' : (!ext || ext === 'pdf')) throw new HttpErr(400, wantPdf ? 'Only real PDF files are accepted here' : 'Only real MP3, AAC, M4A, OGG, WAV, FLAC, MP4 or WebM files are accepted');
-    if ((await files.total()) + buf.length > MAXTOTAL) throw new HttpErr(400, 'File storage is full. Delete old files first.');
+    const it0 = c.req[Symbol.asyncIterator](); const drain = async () => { try { let n = 0; for (;;) { const r = await Promise.race([it0.next(), new Promise((ok) => setTimeout(() => ok({ done: true }), 15000))]); if (r.done) break; n += r.value.length; if (n > 64e6) { c.res.setHeader('Connection', 'close'); break; } } } catch {} };
+    try {
+    // STREAMED: the upload goes to storage piece by piece, so a 1 GB video never sits in server memory.
+    const wantPdf = c.url.searchParams.get('want') === 'pdf'; const it = it0; let first = Buffer.alloc(0), ended = false;
+    while (first.length < 4096 && !ended) { const r = await it.next(); if (r.done) ended = true; else first = first.length ? Buffer.concat([first, r.value]) : r.value; }
+    const ext = F.sniff(first); if (wantPdf ? ext !== 'pdf' : (!ext || ext === 'pdf')) throw new HttpErr(400, wantPdf ? 'Only real PDF files are accepted here' : 'Only real MP3, AAC, M4A, OGG, WAV, FLAC, MP4 or WebM files are accepted');
+    if ((await files.total()) + (len || first.length) > MAXTOTAL) throw new HttpErr(400, 'File storage is full. Delete old files first.');
     const id = F.newId(); const orig = String(c.url.searchParams.get('name') || '').replace(/[\u0000-\u001f<>"\\]/g, '').slice(0, 150);
-    await files.put({ id, ext, orig, by: c.s.username }, buf); store.audit(c.s.username, 'file.upload', `${id}.${ext} ${(buf.length / 1048576).toFixed(1)}MB`, c.ip); c.send(200, { id, ext, url: `/f/${id}.${ext}`, size: buf.length, orig }); });
+    const w = await files.putStream({ id, ext, orig, by: c.s.username }); let size = 0;
+    try { await w.write(first); size = first.length; if (size > MAXF) throw new HttpErr(413, 'File too large'); if (!ended) for (;;) { const r = await it.next(); if (r.done) break; size += r.value.length; if (size > MAXF) throw new HttpErr(413, 'File too large'); await w.write(r.value); } await w.finish(); } catch (e) { await w.abort(); throw e; }
+    store.audit(c.s.username, 'file.upload', `${id}.${ext} ${(size / 1048576).toFixed(1)}MB`, c.ip); c.send(200, { id, ext, url: `/f/${id}.${ext}`, size, orig }); 
+    } catch (e) { await drain(); throw e; } });
   R('DELETE', '/api/files/:id', 'publisher', async (c) => { if (!files || !/^[a-f0-9]{32}$/.test(c.p.id)) throw new HttpErr(400, 'Bad id'); const pub = store.published();
     if (JSON.stringify(store.getDraft()).includes(c.p.id) || (pub && pub.output_json.includes(c.p.id))) throw new HttpErr(409, 'This file is used in the draft or the live app. Remove it from the content (and publish) first.');
     await files.del(c.p.id); store.audit(c.s.username, 'file.delete', c.p.id, c.ip); c.send(200, { ok: true }); });
