@@ -99,7 +99,7 @@ function startSnapshots(store, persist, dataDir, { every = 15000, log = console.
   const tmp = path.join(dataDir, 'snapshot.tmp'); let last = -1, busy = false, timer; const info = { savedAt: 0, bytes: 0, error: '', conflict: false };
   let mine = synced === undefined ? Math.max(readSync(dataDir), 0) : Math.max(synced, 0); // savedAt of the MySQL copy this process last wrote or loaded
   const once = async (force) => {
-    if (busy) return; const tc = Number(store.db.prepare('SELECT total_changes() AS n').get().n); if (!force && tc === last) return; busy = true;
+    if (busy || (store.snapPaused && !force)) return; const tc = Number(store.db.prepare('SELECT total_changes() AS n').get().n); if (!force && tc === last) return; busy = true;
     try {
       const cur = await persist.peek(); // has another running copy saved to the same backup since we did?
       if (cur && cur > mine) { info.conflict = true; info.error = 'NOT SAVED: another running copy (preview/live?) saved to the same MySQL backup after this one. This copy refused to overwrite it. Restart this app to load the newer data, and give preview and live different PUBLIC_URL (or SNAPSHOT_KEY) values.'; log('MySQL backup: ' + info.error); return; }
