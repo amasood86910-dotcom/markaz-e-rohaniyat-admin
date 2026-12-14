@@ -26,9 +26,9 @@ INSERT INTO sessions VALUES('s1',1,'c',1,1,9999999999999,'ip','ua');`); d.close(
   const call = (s, m, u, body) => fetch(base + u, { method: m, headers: { cookie: s.cookie, 'x-csrf-token': s.csrf, origin: base, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }).then((r) => r.status);
   const S = {}; for (const r of names) S[r] = await login('u_' + r);
   const probes = [
-    ['read drafts', 'GET', '/api/draft', undefined, ['super_admin', 'admin', 'content_manager', 'editor', 'reviewer', 'support']],
-    ['dashboard', 'GET', '/api/dashboard', undefined, ['super_admin', 'admin', 'content_manager', 'editor', 'reviewer', 'support']],
-    ['edit a draft section', 'PUT', '/api/draft/faq', { value: [] }, ['super_admin', 'admin', 'content_manager', 'editor']],
+    ['read drafts', 'GET', '/api/draft', undefined, ['super_admin', 'admin', 'content_manager', 'editor', 'reviewer', 'support', 'islamic_reviewer', 'mufti', 'notification_manager', 'donation_manager', 'read_only']],
+    ['dashboard', 'GET', '/api/dashboard', undefined, ['super_admin', 'admin', 'content_manager', 'editor', 'reviewer', 'support', 'islamic_reviewer', 'mufti', 'notification_manager', 'donation_manager', 'read_only']],
+    ['edit a draft section', 'PUT', '/api/draft/faq', { value: [] }, ['super_admin', 'admin', 'content_manager', 'editor', 'mufti']],
     ['change Premium switches', 'PUT', '/api/draft/protect', { value: {} }, ['super_admin', 'admin']],
     ['publish', 'POST', '/api/publish', { note: 'x' }, ['super_admin', 'admin', 'content_manager']],
     ['list app accounts', 'GET', '/api/accounts', undefined, ['super_admin', 'admin', 'support']],
@@ -37,14 +37,14 @@ INSERT INTO sessions VALUES('s1',1,'c',1,1,9999999999999,'ip','ua');`); d.close(
     ['list admin users', 'GET', '/api/users', undefined, ['super_admin']],
     ['create admin user', 'POST', '/api/users', { username: 'zz_new', password: 'short', role: 'editor' }, ['super_admin']],
     ['send test email', 'POST', '/api/accounts/test-mail', { to: 'a@b.c' }, ['super_admin']],
-    ['AI/bulk text extraction (edit)', 'POST', '/api/ai/extract', undefined, ['super_admin', 'admin', 'content_manager', 'editor']],
+    ['AI/bulk text extraction (edit)', 'POST', '/api/ai/extract', undefined, ['super_admin', 'admin', 'content_manager', 'editor', 'mufti']],
   ];
   for (const [label, m, u, body, allowed] of probes) await t(`${label}: allowed only for ${allowed.join(', ')}`, async () => {
     for (const r of names) { const st = await call(S[r], m, u, body); const ok = allowed.includes(r); if (ok) assert.notStrictEqual(st, 403, `${r} must be allowed (got ${st})`); else assert.strictEqual(st, 403, `${r} must be denied (got ${st})`); } });
   await t('logged-out and bad-CSRF requests are still refused', async () => { assert.strictEqual((await fetch(base + '/api/draft')).status, 401); const s = S.editor; assert.strictEqual((await fetch(base + '/api/draft/faq', { method: 'PUT', headers: { cookie: s.cookie, 'x-csrf-token': 'bad', origin: base, 'content-type': 'application/json' }, body: '{"value":[]}' })).status, 403); });
-  await t('/api/me lists the permissions of the role; /api/roles describes all 6 roles', async () => { assert.deepStrictEqual(S.reviewer.me.perms, ['read']); const r = await (await fetch(base + '/api/roles', { headers: { cookie: S.editor.cookie } })).json(); assert.strictEqual(r.roles.length, 6); });
+  await t('/api/me lists the permissions of the role; /api/roles describes all 11 roles', async () => { assert.deepStrictEqual(S.reviewer.me.perms, ['read']); const r = await (await fetch(base + '/api/roles', { headers: { cookie: S.editor.cookie } })).json(); assert.strictEqual(r.roles.length, 11); });
   await t('the last Super Admin cannot be demoted or disabled', async () => { const id = store.adminByName('u_super_admin').id; assert.strictEqual(await call(S.super_admin, 'PATCH', '/api/users/' + id, { role: 'admin' }), 409); assert.strictEqual(await call(S.super_admin, 'PATCH', '/api/users/' + id, { disabled: true }), 409); });
-  await t('dashboard numbers are real (counts from the database)', async () => { const r = await (await fetch(base + '/api/dashboard', { headers: { cookie: S.reviewer.cookie } })).json(); assert.strictEqual(r.admins.c, 6); assert.strictEqual(r.health.integrity, 'ok'); assert.strictEqual(r.health.foreign_keys, true); assert(Array.isArray(r.recent_activity) && r.recent_activity.length > 0); });
+  await t('dashboard numbers are real (counts from the database)', async () => { const r = await (await fetch(base + '/api/dashboard', { headers: { cookie: S.reviewer.cookie } })).json(); assert.strictEqual(r.admins.c, 11); assert.strictEqual(r.health.integrity, 'ok'); assert.strictEqual(r.health.foreign_keys, true); assert(Array.isArray(r.recent_activity) && r.recent_activity.length > 0); });
   await t('"waiting to publish" is empty on a fresh database, lists only the edited section, and is empty again after publishing', async () => {
     const dash = async () => (await (await fetch(base + '/api/dashboard', { headers: { cookie: S.super_admin.cookie } })).json()).content.pending;
     assert.deepStrictEqual(await dash(), []);

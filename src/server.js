@@ -161,11 +161,43 @@ function createServer(store, opts = {}) {
   // ---------- session ----------
 
   R('GET', '/api/email-log', 'owner', (c) => { const db = store.db; c.send(200, { on: !!sendMail, notify: !!(opts.notifyEmail !== undefined ? opts.notifyEmail : process.env.ADMIN_NOTIFY_EMAIL), rows: db.prepare('SELECT id,at,to_mask,purpose,ok,error,attempts FROM email_log ORDER BY id DESC LIMIT 200').all(), totals: db.prepare('SELECT count(*) n, sum(ok=1) ok, sum(ok=0) failed, sum(attempts>1) retried FROM email_log').get() }); });
+
+  // ---------- Islamic content verification (human review workflow; nothing here is ever decided by AI) ----------
+  const vLabel = (it) => { for (const k of ['h', 't', 'title', 'title_ur', 'title_en', 'q', 'n', 'ar', 'ur', 'x']) { let v = it[k]; if (v && typeof v === 'object') v = v.ur || v.en; if (typeof v === 'string' && v.trim()) return v.trim().replace(/\s+/g, ' ').slice(0, 110); } return '(no title)'; };
+  const vList = () => { const o = C.cleanAll(store.getDraft()), V = o.verification.items, out = [], cnt = { pending: 0, review: 0, verified: 0, rejected: 0, published: 0, legacy: 0 };
+    for (const sc of C.VSECS) o[sc].forEach((it, i) => { const fp = C.vfp(it), r = V[sc + ':' + fp] || null, vs = r ? r.vs : 'pending'; cnt[vs]++; out.push({ section: sc, i, fp, title: vLabel(it), vs, by: r ? r.by : '', at: r ? r.at : 0, note: r ? r.note : '', src: r ? r.src : {}, hist: r ? r.hist : [], hidden: it.on === false }); });
+    return { items: out, counts: cnt, sections: C.VSECS }; };
+  R('GET', '/api/verify', 'editor', (c) => { const sc = c.url.searchParams.get('section'), vs = c.url.searchParams.get('vs'), q = (c.url.searchParams.get('q') || '').toLowerCase(); const r = vList(); let it = r.items; if (sc) it = it.filter((x) => x.section === sc); if (vs) it = it.filter((x) => x.vs === vs); if (q) it = it.filter((x) => x.title.toLowerCase().includes(q) || Object.values(x.src).join(' ').toLowerCase().includes(q));
+    const page = Math.max(1, Number(c.url.searchParams.get('page')) || 1), per = 50; c.send(200, { counts: r.counts, sections: r.sections, total: it.length, page, per, items: it.slice((page - 1) * per, page * per), can: { approve: RL.can(c.s.role, 'approve'), publish: RL.can(c.s.role, 'publish'), edit: RL.can(c.s.role, 'edit') } }); });
+  R('POST', '/api/verify', 'auth', async (c) => { const b = await readJson(c.req, 400000); const sc = String(b.section || ''); if (!C.VSECS.includes(sc)) throw new HttpErr(400, 'Unknown section');
+    const fps = Array.isArray(b.fps) ? b.fps.map(String).slice(0, 500) : [String(b.fp || '')]; const to = b.to === undefined ? null : String(b.to); const role = c.s.role;
+    if (to && !['pending', 'review', 'verified', 'rejected', 'published'].includes(to)) throw new HttpErr(400, 'Unknown status');
+    if (to === 'verified' || to === 'rejected') { if (!RL.can(role, 'approve')) throw new HttpErr(403, 'Only an authorised Islamic reviewer / scholar can verify or reject Islamic content'); }
+    else if (to === 'published') { if (!RL.can(role, 'publish')) throw new HttpErr(403, 'Only a publisher can mark verified content as published'); }
+    else if (!(RL.can(role, 'edit') || RL.can(role, 'approve'))) throw new HttpErr(403, 'Your role cannot do this');
+    const o = C.cleanAll(store.getDraft()), cur = o.verification, items = { ...cur.items }; const have = new Set(o[sc].map((it) => C.vfp(it))); let n = 0; const now = Date.now();
+    for (const fp of fps) { if (!/^[a-f0-9]{12}$/.test(fp) || !have.has(fp)) continue; const k = sc + ':' + fp; const old = items[k] || { vs: 'pending', by: '', at: 0, note: '', src: {}, hist: [] }; const nx = { ...old, src: { ...old.src }, hist: old.hist.slice(-19) };
+      if (b.src && typeof b.src === 'object') { if (!RL.can(role, 'edit') && !RL.can(role, 'approve')) throw new HttpErr(403, 'Your role cannot edit sources'); for (const f of C.VSRC) if (b.src[f] !== undefined) { const v = String(b.src[f]).slice(0, 500); if (v) nx.src[f] = v; else delete nx.src[f]; } if (!to && (old.vs === 'verified' || old.vs === 'published') && !RL.can(role, 'approve')) nx.vs = 'review'; }
+      if (to) { if (to === 'published' && old.vs !== 'verified') { if (fps.length === 1) throw new HttpErr(400, 'Only content that is Verified can be published'); continue; } if (to === 'verified' && !Object.keys(nx.src).length && !(b.allowNoSource === true)) { if (fps.length === 1) throw new HttpErr(400, 'Add the source (book / reference) before verifying'); continue; }
+        if (old.vs !== to) nx.hist.push({ vs: old.vs, by: old.by, at: old.at }); nx.vs = to; nx.by = c.s.username; nx.at = now; }
+      if (b.note !== undefined) nx.note = String(b.note).slice(0, 500); items[k] = nx; n++; }
+    if (!n) throw new HttpErr(400, 'Nothing to change (item not found, not allowed, or source missing)');
+    store.putSection('verification', { base: true, items }, c.s.username); store.audit(c.s.username, 'verify.' + (to || 'source'), `${sc} x${n}`, c.ip); c.send(200, { changed: n, status: store.status() }); });
+
+  // ---------- scheduled publishing: publishes the whole current draft at the chosen time (same as pressing Publish) ----------
+  let schedRun = null; const schedGet = () => { try { const r = store.db.prepare("SELECT v FROM meta WHERE k='sched_pub'").get(); const a = JSON.parse((r && r.v) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+  const schedSet = (a) => store.db.prepare("INSERT INTO meta(k,v) VALUES('sched_pub',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(JSON.stringify(a));
+  const runSched = () => { const a = schedGet(), n = Date.now(), due = a.filter((x) => x.at <= n); if (!due.length) return; schedSet(a.filter((x) => x.at > n)); for (const x of due) { try { const id = store.publish('scheduler(' + x.by + ')', x.note || 'Scheduled publication'); store.audit('scheduler', 'publish.scheduled', `v${id} planned by ${x.by}`, ''); } catch (e) { store.audit('scheduler', 'publish.scheduled.failed', String(e.message).slice(0, 150), ''); } } };
+  const schedTimer = setInterval(runSched, 20000); if (schedTimer.unref) schedTimer.unref(); schedRun = runSched;
+  R('GET', '/api/publish-schedule', 'editor', (c) => c.send(200, { items: schedGet().sort((x, y) => x.at - y.at), now: Date.now() }));
+  R('POST', '/api/publish-schedule', 'publisher', async (c) => { const b = await readJson(c.req, 2000); const at = Number(b.at); const n = Date.now(); if (!Number.isFinite(at) || at < n + 20000) throw new HttpErr(400, 'Choose a time in the future'); if (at > n + 90 * 864e5) throw new HttpErr(400, 'At most 90 days ahead'); const a = schedGet(); if (a.length >= 30) throw new HttpErr(400, 'Too many scheduled publications (max 30)');
+    const it = { id: require('node:crypto').randomBytes(6).toString('hex'), at, by: c.s.username, note: String(b.note || '').slice(0, 200) }; a.push(it); schedSet(a); store.audit(c.s.username, 'publish.schedule', new Date(at).toISOString(), c.ip); c.send(200, { item: it }); });
+  R('DELETE', '/api/publish-schedule/:id', 'publisher', (c) => { const a = schedGet(), b = a.filter((x) => x.id !== c.p.id); if (a.length === b.length) throw new HttpErr(404, 'Not found'); schedSet(b); store.audit(c.s.username, 'publish.unschedule', c.p.id, c.ip); c.send(200, { ok: true }); });
   R('GET', '/api/roles', 'editor', (c) => c.send(200, { roles: Object.entries(RL.ROLES).map(([id, r]) => ({ id, label: r.label, info: r.info, perms: r.perms })), perms: RL.P }));
   R('GET', '/api/dashboard', 'editor', (c) => {
     const db = store.db, one = (sql, ...a) => db.prepare(sql).get(...a), D = 864e5, now = Date.now();
     const draft = store.getDraft(), pubRow = store.published(); let prev = {}; try { prev = store.preview(); } catch {} const pub = pubRow ? JSON.parse(pubRow.output_json) : null;
-    const sections = Object.keys(draft).filter((k) => k !== 'protect' && !k.startsWith('_')).map((k) => { const d = draft[k], p = pub ? pub[k] : undefined; const n = (v) => Array.isArray(v) ? v.length : (v && typeof v === 'object' ? Object.keys(v).length : (v ? 1 : 0)); return { k, draft: n(d), published: n(p), changed: pub ? JSON.stringify(prev[k]) !== JSON.stringify(p) : JSON.stringify(prev[k]) !== JSON.stringify(C.clean(k, C.DEFAULTS[k])) }; });
+    const sections = Object.keys(draft).filter((k) => k !== 'protect' && k !== 'verification' && !k.startsWith('_')).map((k) => { const d = draft[k], p = pub ? pub[k] : undefined; const n = (v) => Array.isArray(v) ? v.length : (v && typeof v === 'object' ? Object.keys(v).length : (v ? 1 : 0)); return { k, draft: n(d), published: n(p), changed: pub ? JSON.stringify(prev[k]) !== JSON.stringify(p) : JSON.stringify(prev[k]) !== JSON.stringify(C.clean(k, C.DEFAULTS[k])) }; });
     const lists = sections.filter((x) => Array.isArray(draft[x.k]));
     let books = 0; try { books = (draft.library || []).length; } catch {}
     const cats = ['library_categories', 'media_categories', 'dua_categories', 'ibadat_groups', 'hamd_groups', 'naat_groups', 'seerat_groups', 'rabbana_groups', 'qasas_groups', 'fatawa_groups', 'tabeer_groups', 'ijazat_groups', 'articles_groups'].reduce((a, k) => a + (Array.isArray(draft[k]) ? draft[k].length : 0), 0);
@@ -173,7 +205,7 @@ function createServer(store, opts = {}) {
     acc.premium = store.listAccounts('').filter((a) => a.premium).length;
     let email = { sent: 0, failed: 0, last: null }; try { email = { sent: one('SELECT count(*) c FROM email_log WHERE ok=1').c, failed: one('SELECT count(*) c FROM email_log WHERE ok=0').c, last: one('SELECT at,ok,error FROM email_log ORDER BY id DESC LIMIT 1') || null }; } catch {}
     const health = { database: 'ok', integrity: one('PRAGMA quick_check').quick_check, foreign_keys: db.prepare('PRAGMA foreign_key_check').all().length === 0, audit_chain: store.auditVerify ? store.auditVerify() : null, email_on: !!sendMail, backup: opts.backup && opts.backup.enabled ? 'on' : 'off', node: process.version, uptime_s: Math.round(process.uptime()), rss_mb: Math.round(process.memoryUsage().rss / 1048576) };
-    c.send(200, { admins: one('SELECT count(*) c, sum(disabled=0) a FROM admins'), accounts: acc, content: { sections: sections.length, lists: lists.length, published_items: lists.reduce((a, x) => a + x.published, 0), draft_items: lists.reduce((a, x) => a + x.draft, 0), pending: sections.filter((x) => x.changed).map((x) => x.k), books, categories: cats, version: pubRow ? pubRow.id : null }, recent_activity: store.auditList(8, 0), recent_updates: db.prepare('SELECT section,updated_by,updated_at FROM drafts ORDER BY updated_at DESC LIMIT 8').all(), email, health });
+    c.send(200, { verification: vList().counts, scheduled: schedGet().length, admins: one('SELECT count(*) c, sum(disabled=0) a FROM admins'), accounts: acc, content: { sections: sections.length, lists: lists.length, published_items: lists.reduce((a, x) => a + x.published, 0), draft_items: lists.reduce((a, x) => a + x.draft, 0), pending: sections.filter((x) => x.changed).map((x) => x.k), books, categories: cats, version: pubRow ? pubRow.id : null }, recent_activity: store.auditList(8, 0), recent_updates: db.prepare('SELECT section,updated_by,updated_at FROM drafts ORDER BY updated_at DESC LIMIT 8').all(), email, health });
   });
   R('GET', '/api/me', 'auth', (c) => c.send(200, { user: { username: c.s.username, role: c.s.role, perms: RL.perms(c.s.role) }, csrf: c.s.csrf }));
   R('POST', '/api/logout', 'auth', (c) => { store.dropSession(c.token); store.audit(c.s.username, 'logout', '', c.ip); c.send(200, { ok: true }, { 'Set-Cookie': setCookie('', 0) }); });
@@ -306,7 +338,7 @@ function createServer(store, opts = {}) {
   R('GET', '/api/anbiya/imports', 'editor', (c) => c.send(200, { rows: store.auditByAction('anbiya.import', 50).map((r) => { let d = {}; try { d = JSON.parse(r.detail); } catch {} return { id: r.id, at: r.at, by: r.actor, ...d }; }) }));
   R('GET', '/api/anbiya/template', 'editor', (c) => { const f = c.url.searchParams.get('f'); if (f === 'csv') return c.send(200, { name: 'anbiya-template.csv', data: Buffer.from(ANI.templateCsv()).toString('base64') }); if (f === 'json') return c.send(200, { name: 'anbiya-template.json', data: Buffer.from(ANI.templateJson()).toString('base64') }); if (f === 'xlsx') return c.send(200, { name: 'anbiya-template.xlsx', data: ANI.templateXlsx().toString('base64') }); throw new HttpErr(400, 'f must be xlsx, csv or json'); });
   R('POST', '/api/duas/import', 'editor', async (c) => { const DI = require('./duas_import'); const m = DI.merge(store.getDraft().duas || []); store.putSection('duas', m.items, c.s.username); store.audit(c.s.username, 'duas.import', `added ${m.added}, duplicates skipped ${m.skipped}, total ${m.items.length}`, c.ip); c.send(200, { added: m.added, skipped: m.skipped, total: m.items.length, status: store.status() }); });
-  R('PUT', '/api/draft/:section', 'editor', async (c) => { if (!C.NAMES.includes(c.p.section)) throw new HttpErr(404, 'Unknown section'); if (c.p.section === 'protect' && !RL.can(c.s.role, 'premium')) throw new HttpErr(403, 'Your role cannot change the Premium / security settings');
+  R('PUT', '/api/draft/:section', 'editor', async (c) => { if (!C.NAMES.includes(c.p.section)) throw new HttpErr(404, 'Unknown section'); if (c.p.section === 'verification') throw new HttpErr(403, 'Verification status is changed only on the Verification page, by an authorised reviewer'); if (c.p.section === 'protect' && !RL.can(c.s.role, 'premium')) throw new HttpErr(403, 'Your role cannot change the Premium / security settings');
     const b = await readJson(c.req, 4e6);
     if (c.p.section === 'hijri_anchors') C.hijriAnchorsCheck(C.clean('hijri_anchors', b.value)); // a wrong month start is refused at save time, with an explanation
     // lost-update guard: the page says which version of this section it opened; if another tab / admin saved since, refuse instead of silently overwriting
@@ -333,7 +365,7 @@ function createServer(store, opts = {}) {
     let bak = []; try { const dd = opts.dataDir || process.env.DATA_DIR || require('node:path').join(__dirname, '..', 'data'); bak = require('node:fs').readdirSync(dd).filter((n) => /\.bak$/.test(n)).map((n) => ({ name: n, mb: Math.round(require('node:fs').statSync(require('node:path').join(dd, n)).size / 1048576 * 10) / 10 })); } catch {}
     c.send(200, { enabled: true, safetyCopies: bak, prevRun: (opts.backup && opts.backup.prevRun) || null, nowMb: Math.round(process.memoryUsage().rss / 1048576), current: P.key, copies: snaps.map((r) => ({ key: r.k, savedAt: Number(r.saved_at), bytes: Number(r.n) })), files: fl.map((r) => ({ key: r.app, count: Number(r.c), bytes: Number(r.s), newest: Number(r.m) })) }); });
   R('POST', '/api/backup-now', 'publisher', async (c) => { if (!opts.backup || !opts.backup.enabled) throw new HttpErr(400, 'MySQL backup is not enabled on this server'); await opts.backup.now(); store.audit(c.s.username, 'backup.now', '', c.ip); c.send(200, { enabled: true, ...opts.backup.info }); });
-  R('POST', '/api/import', 'publisher', async (c) => { const b = await readJson(c.req, 450e6); const o = b.content; if (!o || typeof o !== 'object' || Array.isArray(o)) throw new HttpErr(400, 'This is not a backup file');
+  R('POST', '/api/import', 'publisher', async (c) => { store.safetyCopy && store.safetyCopy('import'); const b = await readJson(c.req, 450e6); const o = b.content; if (!o || typeof o !== 'object' || Array.isArray(o)) throw new HttpErr(400, 'This is not a backup file');
     const known = C.NAMES.filter((n) => o[n] !== undefined); if (!known.length) throw new HttpErr(400, 'No content found in this file');
     for (const n of known) o[n] = relLinks(o[n]);
     store.importAll(o, c.s.username); let imgs = 0, skipped = 0;
@@ -359,7 +391,7 @@ function createServer(store, opts = {}) {
     const orig = String(q.get('orig') || '').replace(/[\u0000-\u001f<>"\\]/g, '').slice(0, 150); globalThis.__act = 'restore big file ' + Math.floor((off + body.length) * 100 / total) + '%';
     await files.writePart(id, off, body); if (last) { try { await files.finishPart(id, { ext, orig, by: c.s.username }, total); } catch (e) { throw new HttpErr(400, e.message); } store.audit(c.s.username, 'restore.file', `${id}.${ext} ${(total / 1048576).toFixed(1)}MB`, c.ip); console.log('RESTORE big file done ' + id + ' ' + Math.round(total / 1048576) + ' MB'); }
     globalThis.__act = ''; c.send(200, { ok: true, done: last }); });
-  R('POST', '/api/restore-all', 'publisher', async (c) => { store.snapPaused = (store.snapPaused || 0) + 1; globalThis.__act = 'restore 0%'; globalThis.__snapAfterMedia = false; // no MySQL database copy while restoring (each copy of a growing database was heavy); one copy is made when the restore ends
+  R('POST', '/api/restore-all', 'publisher', async (c) => { store.safetyCopy && store.safetyCopy('restore-all'); store.snapPaused = (store.snapPaused || 0) + 1; globalThis.__act = 'restore 0%'; globalThis.__snapAfterMedia = false; // no MySQL database copy while restoring (each copy of a growing database was heavy); one copy is made when the restore ends
     console.log('RESTORE request start, ' + Math.round(Number(c.req.headers['content-length'] || 0) / 1048576) + ' MB' + (c.url.searchParams.get('part') === '1' ? ' (part)' : ''));
     try { return await (async () => { const it = c.req[Symbol.asyncIterator](); let buf = Buffer.alloc(0), done = false;
     let got = 0; const TOT = Number(c.req.headers['content-length'] || 0); const prog = (k) => { got += k; if (TOT) globalThis.__act = 'restore ' + Math.floor(got * 100 / TOT) + '%'; };
@@ -457,6 +489,7 @@ function createServer(store, opts = {}) {
   R('POST', '/api/users/:id/reset-password', 'owner', async (c) => { const t = store.adminById(Number(c.p.id)); if (!t) throw new HttpErr(404, 'No such user'); const b = await readJson(c.req, 2000); store.setPassword(t.id, String(b.password || '')); store.cleared(t); store.audit(c.s.username, 'user.resetpw', t.username, c.ip); c.send(200, { ok: true }); });
   R('GET', '/api/audit', 'owner', (c) => c.send(200, { rows: store.auditList(Number(c.url.searchParams.get('limit')) || 100, Number(c.url.searchParams.get('offset')) || 0), verify: store.auditVerify() }));
 
+  const EXT = require('./ext')({ R, store, C, RL, HttpErr, readJson, opts });
   const serveStatic = (c) => { let p = c.url.pathname === '/' ? '/index.html' : c.url.pathname; const f = path.normalize(path.join(PUB, p)); if (!f.startsWith(PUB + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) throw new HttpErr(404, 'Not found'); const st = fs.statSync(f); c.send(200, fs.readFileSync(f), { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"` }); };
 
   const handler = async (req, res) => {
@@ -473,6 +506,7 @@ function createServer(store, opts = {}) {
       if (m !== 'GET' && !c.url.pathname.startsWith('/api/app/')) { // CSRF layer 1 (the app sends no cookies, so the activate call is exempt): Origin must be our own host
         const o = req.headers.origin; if (o) { let h; try { h = new URL(o).host; } catch {} if (h !== req.headers.host) throw new HttpErr(403, 'Bad origin'); } else if (route[2]) throw new HttpErr(403, 'Origin required'); }
       const need = route[2];
+      if ((need || /^\/api\/login/.test(c.url.pathname)) && EXT.ipDenied(c.ip)) throw new HttpErr(403, 'This admin panel only accepts connections from approved IP addresses');
       if (need) {
         c.token = cookies(req)[cookieName]; c.s = store.getSession(c.token); if (!c.s) throw new HttpErr(401, 'Please sign in');
         if (m !== 'GET' && !K.safeEq(req.headers['x-csrf-token'] || '', c.s.csrf)) throw new HttpErr(403, 'Bad CSRF token'); // layer 2
@@ -486,6 +520,6 @@ function createServer(store, opts = {}) {
     }
   };
   const srv = http.createServer(handler); srv.routeTable = routes.map(([m, re, role]) => ({ method: m, pattern: re.source, role })); // read-only list, used by the endpoint security test
-  return srv;
+  srv.runSched = schedRun; return srv;
 }
 module.exports = { createServer };

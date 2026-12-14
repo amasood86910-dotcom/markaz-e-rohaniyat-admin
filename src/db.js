@@ -9,7 +9,7 @@ function open(file) {
   if (file !== ':memory:') { try { fs.chmodSync(file, 0o600); } catch {} }
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL COLLATE NOCASE, pw_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(role IN('super_admin','admin','content_manager','editor','reviewer','support')), totp_enc TEXT, totp_ok INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0,
+  role TEXT NOT NULL CHECK(role IN('super_admin','admin','content_manager','editor','reviewer','support','islamic_reviewer','mufti','notification_manager','donation_manager','read_only')), totp_enc TEXT, totp_ok INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0,
   fails INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, pw_changed_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(id_hash TEXT PRIMARY KEY, admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE, csrf TEXT NOT NULL,
   created INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires INTEGER NOT NULL, ip TEXT, ua TEXT);
@@ -39,12 +39,12 @@ CREATE INDEX IF NOT EXISTS ix_email_at ON email_log(at); CREATE INDEX IF NOT EXI
 
   { // roles: older databases only allow owner/publisher/editor; rebuild the admins table once (backup file first), keeping every row and id
     const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='admins'").get() || {}).sql || '';
-    if (/'owner'/.test(sql)) {
+    if (/'owner'/.test(sql) || (sql && !/'read_only'/.test(sql))) {
       if (file !== ':memory:') { try { fs.copyFileSync(file, file + '.before-roles-' + Date.now() + '.bak'); } catch {} }
       db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;');
       try {
         db.exec(`CREATE TABLE admins_new(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL COLLATE NOCASE, pw_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(role IN('super_admin','admin','content_manager','editor','reviewer','support')), totp_enc TEXT, totp_ok INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0,
+  role TEXT NOT NULL CHECK(role IN('super_admin','admin','content_manager','editor','reviewer','support','islamic_reviewer','mufti','notification_manager','donation_manager','read_only')), totp_enc TEXT, totp_ok INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0,
   fails INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, pw_changed_at INTEGER NOT NULL);
 INSERT INTO admins_new(id,username,pw_hash,role,totp_enc,totp_ok,totp_last,fails,locked_until,disabled,created_at,pw_changed_at)
  SELECT id,username,pw_hash,CASE role WHEN 'owner' THEN 'super_admin' WHEN 'publisher' THEN 'content_manager' ELSE role END,totp_enc,totp_ok,totp_last,fails,locked_until,disabled,created_at,pw_changed_at FROM admins;
@@ -143,8 +143,11 @@ function Store(file, { keyHex, baseUrl }) {
         q('INSERT INTO drafts(section,json,updated_by,updated_at) VALUES(?,?,?,?) ON CONFLICT(section) DO UPDATE SET json=excluded.json,updated_by=excluded.updated_by,updated_at=excluded.updated_at').run(name, js, by, now()); return v; }); },
     revisions(name) { return q('SELECT id,by,saved_at,at,length(json) bytes,json FROM draft_revisions WHERE section=? ORDER BY id DESC').all(name).map((r) => { let n = null; try { const j = JSON.parse(r.json); n = Array.isArray(j) ? j.length : (j && typeof j === 'object' ? Object.keys(j).length : null); } catch {} return { id: r.id, by: r.by, saved_at: r.saved_at, at: r.at, bytes: r.bytes, items: n }; }); },
     restoreRevision(name, id, by) { const r = q('SELECT json FROM draft_revisions WHERE id=? AND section=?').get(Number(id) || 0, name); if (!r) throw new C.VErr('That earlier version no longer exists'); return S.putSection(name, JSON.parse(r.json), by, { force: true }); },
-    seedIfEmpty(obj, by = 'seed') { if (q('SELECT count(*) c FROM drafts').get().c || q('SELECT count(*) c FROM versions').get().c) return false; tx(() => { for (const n of C.NAMES) if (obj[n] !== undefined) S.putSection(n, obj[n], by); }); return true; },
-    importAll(obj, by) { tx(() => { for (const n of C.NAMES) if (obj[n] !== undefined) S.putSection(n, obj[n], by); }); },
+    seedIfEmpty(obj, by = 'seed') { if (q("SELECT count(*) c FROM drafts WHERE section<>'verification'").get().c || q('SELECT count(*) c FROM versions').get().c) return false; tx(() => { for (const n of C.NAMES) if (obj[n] !== undefined) S.putSection(n, obj[n], by); S.verifyRebaseline('seed'); }); return true; },
+    importAll(obj, by) { tx(() => { for (const n of C.NAMES) if (obj[n] !== undefined) S.putSection(n, obj[n], by); if (obj.verification === undefined) S.verifyRebaseline('restore'); }); },
+    // everything that exists now (and was never reviewed) is grandfathered as 'legacy'; only NEW or EDITED religious items wait for a reviewer
+    verifyRebaseline(by = 'system') { const o = C.cleanAll(S.getDraft()), items = { ...o.verification.items }; let n = 0; for (const sc of C.VSECS) for (const it of o[sc]) { const k = sc + ':' + C.vfp(it); if (!items[k]) { items[k] = { vs: 'legacy', by: 'baseline', at: now(), note: 'Existed before the verification system', src: {}, hist: [] }; n++; } } S.putSection('verification', { base: true, items }, by); return n; },
+    verifyEnsure() { if (!q("SELECT 1 FROM drafts WHERE section='verification'").get()) S.verifyRebaseline('system'); },
     // ---------- publish ----------
     currentVersion: () => q('SELECT id,created_at,created_by,note,hash FROM versions ORDER BY id DESC LIMIT 1').get() || null,
     published: () => { const r = q('SELECT output_json,hash,id FROM versions ORDER BY id DESC LIMIT 1').get(); return r || null; },
@@ -154,7 +157,7 @@ function Store(file, { keyHex, baseUrl }) {
       const r = q('INSERT INTO versions(created_at,created_by,note,draft_json,output_json,hash) VALUES(?,?,?,?,?,?)').run(now(), by, String(note || '').slice(0, 300), JSON.stringify(cleanDraft), json, K.sha(json)); return Number(r.lastInsertRowid); }); },
     versions: () => q('SELECT id,created_at,created_by,note,hash FROM versions ORDER BY id DESC LIMIT 100').all(),
     version: (id) => q('SELECT * FROM versions WHERE id=?').get(id),
-    rollback(id, by) { return tx(() => { const v = S.version(id); if (!v) throw new C.VErr('Version not found'); const d = JSON.parse(v.draft_json); for (const n of C.NAMES) S.putSection(n, d[n], by); return S.publish(by, `Rollback to version ${id}`); }); },
+    rollback(id, by) { return tx(() => { const v = S.version(id); if (!v) throw new C.VErr('Version not found'); const d = JSON.parse(v.draft_json); for (const n of C.NAMES) { if (n === 'verification' && d[n] === undefined) continue; S.putSection(n, d[n], by); } return S.publish(by, `Rollback to version ${id}`); }); },
     // ---------- members (app users identified by an ID the khanqah hands out) ----------
     signKey: require('node:crypto').createHmac('sha256', Buffer.from(keyHex, 'hex')).update('media-sign-v1').digest(),
     memberCode() { const A = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ', b = require('node:crypto').randomBytes(8); let s = ''; for (let i = 0; i < 8; i++) s += A[b[i] % 32]; return 'AMR-' + s.slice(0, 4) + '-' + s.slice(4); },
@@ -263,6 +266,7 @@ function Store(file, { keyHex, baseUrl }) {
     mediaTotal: () => q('SELECT COALESCE(sum(size),0) s FROM media').get().s,
     close() { db.close(); },
   };
+  S.verifyEnsure();
   return S;
 }
 module.exports = { Store };
