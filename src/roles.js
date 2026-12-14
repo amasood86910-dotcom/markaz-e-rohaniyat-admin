@@ -1,15 +1,18 @@
 'use strict';
 // Role-based access control. A role is a fixed set of permissions; routes ask for a permission, never for a role name.
-const P = { read: 'See drafts, previews, versions, media', edit: 'Edit drafts, upload media, bulk upload, AI text extraction', publish: 'Publish to the app, rollback, delete media/files, library import, backup', premium: 'Change the Premium/security switches', accounts: 'Manage app accounts, premium and premium codes', audit: 'Read the audit log and email log', users: 'Create admin users, change roles, reset passwords and 2-step', settings: 'Server settings tests (email test)', approve: 'Verify or reject Islamic content (human reviewer / scholar only)', export: 'Export content and reports (Excel / CSV)', notify: 'Send and manage notifications', donations: 'Manage donation records and receipts' };
+const P = { media: 'Manage live sessions and media links shown in the app', events: 'Create, edit, publish and cancel Majlis / events and see who registered', appt: 'See and manage appointment requests from app users (confirm, change, decline)', ifta: 'Answer and manage Islamic Q&A (Dar-ul-Ifta) questions from app users', read: 'See drafts, previews, versions, media', edit: 'Edit drafts, upload media, bulk upload, AI text extraction', publish: 'Publish to the app, rollback, delete media/files, library import, backup', premium: 'Change the Premium/security switches', accounts: 'Manage app accounts, premium and premium codes', audit: 'Read the audit log and email log', users: 'Create admin users, change roles, reset passwords and 2-step', settings: 'Server settings tests (email test)', approve: 'Verify or reject Islamic content (human reviewer / scholar only)', export: 'Export content and reports (Excel / CSV)', notify: 'Send and manage notifications', donations: 'Manage donation records and receipts' };
 const ALL = Object.keys(P);
 const ROLES = {
   super_admin: { label: 'Super Admin', info: 'Everything, including admin users and settings', perms: ALL },
-  admin: { label: 'Admin', info: 'Everything except creating admin users, server settings and Islamic verification', perms: ['read', 'edit', 'publish', 'premium', 'accounts', 'audit', 'export', 'notify', 'donations'] },
+  admin: { label: 'Admin', info: 'Everything except creating admin users, server settings and Islamic verification', perms: ['read', 'edit', 'publish', 'premium', 'accounts', 'audit', 'export', 'notify', 'donations', 'ifta', 'appt', 'events', 'media'] },
   content_manager: { label: 'Content Manager', info: 'Edits and publishes content', perms: ['read', 'edit', 'publish', 'export'] },
   editor: { label: 'Editor', info: 'Edits drafts; cannot publish', perms: ['read', 'edit'] },
   reviewer: { label: 'Reviewer', info: 'Read only: checks drafts and previews', perms: ['read'] },
   islamic_reviewer: { label: 'Islamic Reviewer', info: 'Reads drafts and verifies / rejects Islamic content; cannot edit or publish', perms: ['read', 'approve'] },
-  mufti: { label: 'Mufti / Scholar', info: 'Final scholarly review: verifies / rejects Islamic content, may edit the text under review', perms: ['read', 'edit', 'approve', 'export'] },
+  mufti: { label: 'Mufti / Scholar', info: 'Final scholarly review: verifies / rejects Islamic content, may edit the text under review', perms: ['read', 'edit', 'approve', 'export', 'ifta'] },
+  media_manager: { label: 'Media Manager', info: 'Adds and manages live sessions and media links', perms: ['read', 'media'] },
+  event_manager: { label: 'Event Manager', info: 'Creates and manages Majlis / events and registrations', perms: ['read', 'events'] },
+  appointment_manager: { label: 'Appointment Manager', info: 'Handles appointment requests: confirm, change time, decline', perms: ['read', 'appt'] },
   notification_manager: { label: 'Notification Manager', info: 'Prepares and sends notifications (when enabled)', perms: ['read', 'notify'] },
   donation_manager: { label: 'Donation Manager', info: 'Manages donation records and receipts (when enabled)', perms: ['read', 'donations', 'export'] },
   read_only: { label: 'Read Only Admin', info: 'Can look at everything, change nothing', perms: ['read'] },
@@ -25,6 +28,10 @@ function need(level, method, pathname) {
   if (/^\/api\/cms\/export/.test(pathname)) return 'export';
   if (level === 'editor') return method === 'GET' ? 'read' : 'edit';
   if (level === 'publisher') return 'publish';
+  if (/^\/api\/ifta/.test(pathname)) return 'ifta';
+  if (/^\/api\/appt/.test(pathname)) return 'appt';
+  if (/^\/api\/events/.test(pathname)) return 'events';
+  if (/^\/api\/live/.test(pathname)) return 'media';
   if (/^\/api\/(users|security)/.test(pathname)) return 'users';
   if (/^\/api\/(audit|email-log)/.test(pathname)) return 'audit';
   if (/^\/api\/accounts\/test-mail/.test(pathname)) return 'settings';

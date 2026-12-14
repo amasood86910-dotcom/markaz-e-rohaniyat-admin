@@ -5,7 +5,7 @@
 const fs = require('node:fs'), path = require('node:path'), net = require('node:net');
 
 const DAY = 864e5;
-const ON_SECS = ['chehal_hadees', 'audio_duas', 'ibadat', 'faq', 'daily_messages', 'arabic_audio']; // list sections whose items have an on/off switch
+const ON_SECS = ['chehal_hadees', 'audio_duas', 'ibadat', 'faq', 'daily_messages', 'arabic_audio', 'calendar_events', 'hajj_steps', 'hajj_duas', 'hajj_places', 'hajj_faq', 'hajj_checklist', 'nasab_people', 'sl_orders', 'sl_people', 'sl_books', 'sp_pages', 'kd_items', 'kd_quiz', 'kd_deeds']; // list sections whose items have an on/off switch
 const LISTS_SKIP = new Set(['verification', 'protect', 'gallery']);
 
 const label = (it) => { for (const k of ['h', 't', 'title', 'title_ur', 'title_en', 'q', 'q_ur', 'q_en', 'n', 'name', 'ur', 'en', 'ar', 'x']) { let v = it[k]; if (v && typeof v === 'object') v = v.ur || v.en; if (typeof v === 'string' && v.trim()) return v.trim().replace(/\s+/g, ' ').slice(0, 120); } return '(no title)'; };

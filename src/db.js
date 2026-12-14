@@ -9,7 +9,7 @@ function open(file) {
   if (file !== ':memory:') { try { fs.chmodSync(file, 0o600); } catch {} }
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS admins(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL COLLATE NOCASE, pw_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(role IN('super_admin','admin','content_manager','editor','reviewer','support','islamic_reviewer','mufti','notification_manager','donation_manager','read_only')), totp_enc TEXT, totp_ok INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0,
+  role TEXT NOT NULL CHECK(role IN('super_admin','admin','content_manager','editor','reviewer','support','islamic_reviewer','mufti','notification_manager','donation_manager','read_only','appointment_manager','event_manager','media_manager')), totp_enc TEXT, totp_ok INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0,
   fails INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, pw_changed_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(id_hash TEXT PRIMARY KEY, admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE, csrf TEXT NOT NULL,
   created INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires INTEGER NOT NULL, ip TEXT, ua TEXT);
@@ -27,6 +27,21 @@ CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, email 
 CREATE TABLE IF NOT EXISTS account_sessions(token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, device TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER, ip TEXT);
 CREATE TABLE IF NOT EXISTS account_codes(account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, purpose TEXT NOT NULL, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account_id,purpose));
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS ifta_q(id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, created_at INTEGER NOT NULL, cat TEXT NOT NULL DEFAULT 'general', title TEXT NOT NULL, body TEXT NOT NULL, lang TEXT NOT NULL DEFAULT 'ur', status TEXT NOT NULL DEFAULT 'new', answer TEXT NOT NULL DEFAULT '', answered_by TEXT NOT NULL DEFAULT '', answered_at INTEGER NOT NULL DEFAULT 0, public INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS ix_ifta_acc ON ifta_q(account_id); CREATE INDEX IF NOT EXISTS ix_ifta_st ON ifta_q(status, created_at);
+CREATE TABLE IF NOT EXISTS appt(id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, created_at INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'meeting', mode TEXT NOT NULL DEFAULT 'visit', day TEXT NOT NULL, slot TEXT NOT NULL DEFAULT 'morning', phone TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', conf_day TEXT NOT NULL DEFAULT '', conf_time TEXT NOT NULL DEFAULT '', staff_note TEXT NOT NULL DEFAULT '', handled_by TEXT NOT NULL DEFAULT '', handled_at INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS ix_appt_acc ON appt(account_id); CREATE INDEX IF NOT EXISTS ix_appt_st ON appt(status, day);
+CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0, title_ur TEXT NOT NULL DEFAULT '', title_en TEXT NOT NULL DEFAULT '', body_ur TEXT NOT NULL DEFAULT '', body_en TEXT NOT NULL DEFAULT '', day TEXT NOT NULL, start_time TEXT NOT NULL DEFAULT '', end_time TEXT NOT NULL DEFAULT '', place TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', cap INTEGER NOT NULL DEFAULT 0, rsvp INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'draft', by TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS ix_events_day ON events(status, day);
+CREATE TABLE IF NOT EXISTS event_rsvp(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, seats INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, PRIMARY KEY(event_id, account_id));
+CREATE INDEX IF NOT EXISTS ix_rsvp_acc ON event_rsvp(account_id);
+CREATE TABLE IF NOT EXISTS live_items(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'live', title_ur TEXT NOT NULL DEFAULT '', title_en TEXT NOT NULL DEFAULT '', note_ur TEXT NOT NULL DEFAULT '', note_en TEXT NOT NULL DEFAULT '', url TEXT NOT NULL, day TEXT NOT NULL DEFAULT '', start_time TEXT NOT NULL DEFAULT '', end_time TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft', by TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS ix_live_st ON live_items(status, day);
+CREATE TABLE IF NOT EXISTS inbox(id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, created_at INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL DEFAULT '', msg_ur TEXT NOT NULL, msg_en TEXT NOT NULL, read_at INTEGER NOT NULL DEFAULT 0, push TEXT NOT NULL DEFAULT 'off');
+CREATE INDEX IF NOT EXISTS ix_inbox_acc ON inbox(account_id, id);
+CREATE TABLE IF NOT EXISTS push_tokens(token TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, platform TEXT NOT NULL DEFAULT 'android', created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_pt_acc ON push_tokens(account_id);
+
 CREATE TABLE IF NOT EXISTS email_log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, to_mask TEXT, purpose TEXT, ok INTEGER NOT NULL, error TEXT, attempts INTEGER NOT NULL DEFAULT 1);
 CREATE INDEX IF NOT EXISTS ix_sessions_admin ON sessions(admin_id); CREATE INDEX IF NOT EXISTS ix_sessions_exp ON sessions(expires);
 CREATE INDEX IF NOT EXISTS ix_accsess_acc ON account_sessions(account_id); CREATE INDEX IF NOT EXISTS ix_memdev_member ON member_devices(member_id);
@@ -39,12 +54,12 @@ CREATE INDEX IF NOT EXISTS ix_email_at ON email_log(at); CREATE INDEX IF NOT EXI
 
   { // roles: older databases only allow owner/publisher/editor; rebuild the admins table once (backup file first), keeping every row and id
     const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='admins'").get() || {}).sql || '';
-    if (/'owner'/.test(sql) || (sql && !/'read_only'/.test(sql))) {
+    if (/'owner'/.test(sql) || (sql && !/'media_manager'/.test(sql))) {
       if (file !== ':memory:') { try { fs.copyFileSync(file, file + '.before-roles-' + Date.now() + '.bak'); } catch {} }
       db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;');
       try {
         db.exec(`CREATE TABLE admins_new(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL COLLATE NOCASE, pw_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(role IN('super_admin','admin','content_manager','editor','reviewer','support','islamic_reviewer','mufti','notification_manager','donation_manager','read_only')), totp_enc TEXT, totp_ok INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0,
+  role TEXT NOT NULL CHECK(role IN('super_admin','admin','content_manager','editor','reviewer','support','islamic_reviewer','mufti','notification_manager','donation_manager','read_only','appointment_manager','event_manager','media_manager')), totp_enc TEXT, totp_ok INTEGER NOT NULL DEFAULT 0, totp_last INTEGER NOT NULL DEFAULT 0,
   fails INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, pw_changed_at INTEGER NOT NULL);
 INSERT INTO admins_new(id,username,pw_hash,role,totp_enc,totp_ok,totp_last,fails,locked_until,disabled,created_at,pw_changed_at)
  SELECT id,username,pw_hash,CASE role WHEN 'owner' THEN 'super_admin' WHEN 'publisher' THEN 'content_manager' ELSE role END,totp_enc,totp_ok,totp_last,fails,locked_until,disabled,created_at,pw_changed_at FROM admins;
@@ -225,6 +240,62 @@ function Store(file, { keyHex, baseUrl }) {
       if (acc.status !== 'active') { const e = new C.VErr('This account is blocked. Contact the khanqah / یہ اکاؤنٹ بند ہے'); e.status = 403; throw e; }
       if (!acc.verified) { const e = new C.VErr('Verify your email first / پہلے ای میل کی تصدیق کریں'); e.status = 403; e.need_verify = true; throw e; }
       return { token: S.accNewSession(acc, device, ip), account: acc }; },
+    // ---------- Engagement: in-app inbox (always on) + push tokens (push itself only when the server has a Firebase key) ----------
+    inboxAdd(accId, kind, ref, ur, en) { return Number(q('INSERT INTO inbox(account_id,created_at,kind,ref,msg_ur,msg_en) VALUES(?,?,?,?,?,?)').run(accId, Date.now(), kind, String(ref || ''), ur, en).lastInsertRowid); },
+    inboxList(accId) { return q('SELECT id,created_at,kind,ref,msg_ur,msg_en,read_at FROM inbox WHERE account_id=? ORDER BY id DESC LIMIT 100').all(accId); },
+    inboxUnread(accId) { return q('SELECT count(*) c FROM inbox WHERE account_id=? AND read_at=0').get(accId).c; },
+    inboxRead(accId, ids) { const t = Date.now(); if (ids === 'all') return q('UPDATE inbox SET read_at=? WHERE account_id=? AND read_at=0').run(t, accId).changes; let n = 0; for (const id of ids) n += q('UPDATE inbox SET read_at=? WHERE id=? AND account_id=? AND read_at=0').run(t, id, accId).changes; return n; },
+    inboxPush(id, st) { q('UPDATE inbox SET push=? WHERE id=?').run(st, id); },
+    inboxStats() { const r = {}; for (const x of q('SELECT push, count(*) c FROM inbox GROUP BY push').all()) r[x.push] = x.c; return r; },
+    pushAdd(accId, token, platform) { q('INSERT INTO push_tokens(token,account_id,platform,created_at) VALUES(?,?,?,?) ON CONFLICT(token) DO UPDATE SET account_id=excluded.account_id, platform=excluded.platform'). run(token, accId, platform, Date.now()); q('DELETE FROM push_tokens WHERE account_id=? AND token NOT IN (SELECT token FROM push_tokens WHERE account_id=? ORDER BY created_at DESC LIMIT 5)').run(accId, accId); },
+    pushTokens(accId) { return q('SELECT token FROM push_tokens WHERE account_id=?').all(accId).map((x) => x.token); },
+    pushRemove(accId, token) { return q('DELETE FROM push_tokens WHERE token=? AND account_id=?').run(token, accId).changes > 0; },
+    pushDrop(token) { q('DELETE FROM push_tokens WHERE token=?').run(token); },
+    pushCount() { return q('SELECT count(*) c FROM push_tokens').get().c; },
+    evRegistrants(id) { return q('SELECT account_id, seats FROM event_rsvp WHERE event_id=?').all(id); },
+    // ---------- Live & Media: staff (permission "media") publish links; everybody can read the published ones ----------
+    lvAdd(o, by) { const t = Date.now(); return Number(q('INSERT INTO live_items(created_at,updated_at,kind,title_ur,title_en,note_ur,note_en,url,day,start_time,end_time,status,by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(t, t, o.kind, o.title_ur, o.title_en, o.note_ur, o.note_en, o.url, o.day, o.start_time, o.end_time, o.status, by).lastInsertRowid); },
+    lvUpdate(id, o, by) { return q('UPDATE live_items SET updated_at=?,kind=?,title_ur=?,title_en=?,note_ur=?,note_en=?,url=?,day=?,start_time=?,end_time=?,status=?,by=? WHERE id=?').run(Date.now(), o.kind, o.title_ur, o.title_en, o.note_ur, o.note_en, o.url, o.day, o.start_time, o.end_time, o.status, by, id).changes > 0; },
+    lvGet(id) { return q('SELECT * FROM live_items WHERE id=?').get(id) || null; },
+    lvDelete(id) { return q('DELETE FROM live_items WHERE id=?').run(id).changes > 0; },
+    lvAll() { return q('SELECT * FROM live_items ORDER BY CASE status WHEN \'draft\' THEN 0 WHEN \'published\' THEN 1 ELSE 2 END, day DESC, start_time DESC, id DESC LIMIT 300').all(); },
+    lvPublic() { return q("SELECT id,kind,title_ur,title_en,note_ur,note_en,url,day,start_time,end_time,status FROM live_items WHERE status IN ('published','ended') ORDER BY day DESC, start_time DESC, id DESC LIMIT 150").all(); },
+    // ---------- Majlis & Events: staff (permission "events") publish programmes; signed-in people may register ----------
+    evAdd(o, by) { const t = Date.now(); const r = q('INSERT INTO events(created_at,updated_at,title_ur,title_en,body_ur,body_en,day,start_time,end_time,place,city,cap,rsvp,status,by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(t, t, o.title_ur, o.title_en, o.body_ur, o.body_en, o.day, o.start_time, o.end_time, o.place, o.city, o.cap, o.rsvp, o.status, by); return Number(r.lastInsertRowid); },
+    evUpdate(id, o, by) { return q('UPDATE events SET updated_at=?,title_ur=?,title_en=?,body_ur=?,body_en=?,day=?,start_time=?,end_time=?,place=?,city=?,cap=?,rsvp=?,status=?,by=? WHERE id=?').run(Date.now(), o.title_ur, o.title_en, o.body_ur, o.body_en, o.day, o.start_time, o.end_time, o.place, o.city, o.cap, o.rsvp, o.status, by, id).changes > 0; },
+    evGet(id) { return q('SELECT * FROM events WHERE id=?').get(id) || null; },
+    evDelete(id) { return q('DELETE FROM events WHERE id=?').run(id).changes > 0; },
+    evSeats(id) { return q('SELECT COALESCE(SUM(seats),0) s FROM event_rsvp WHERE event_id=?').get(id).s; },
+    evAll() { return q('SELECT e.*, (SELECT COALESCE(SUM(seats),0) FROM event_rsvp r WHERE r.event_id=e.id) AS seats_taken, (SELECT count(*) FROM event_rsvp r WHERE r.event_id=e.id) AS people FROM events e ORDER BY e.day DESC, e.start_time DESC, e.id DESC LIMIT 300').all(); },
+    evPublic(fromDay) { return q("SELECT e.*, (SELECT COALESCE(SUM(seats),0) FROM event_rsvp r WHERE r.event_id=e.id) AS seats_taken FROM events e WHERE e.status IN ('published','cancelled') AND e.day>=? ORDER BY e.day, e.start_time, e.id LIMIT 100").all(fromDay); },
+    evPeople(id) { return q('SELECT r.seats, r.created_at, a.name, a.phone FROM event_rsvp r JOIN accounts a ON a.id=r.account_id WHERE r.event_id=? ORDER BY r.created_at').all(id); },
+    evMine(accId) { return q('SELECT r.event_id, r.seats, r.created_at FROM event_rsvp r WHERE r.account_id=?').all(accId); },
+    evRsvp(accId, id, seats) { return q('INSERT INTO event_rsvp(event_id,account_id,seats,created_at) VALUES(?,?,?,?) ON CONFLICT(event_id,account_id) DO UPDATE SET seats=excluded.seats').run(id, accId, seats, Date.now()); },
+    evRsvpHas(accId, id) { return q('SELECT seats FROM event_rsvp WHERE event_id=? AND account_id=?').get(id, accId) || null; },
+    evUnrsvp(accId, id) { return q('DELETE FROM event_rsvp WHERE event_id=? AND account_id=?').run(id, accId).changes > 0; },
+    // ---------- Appointments: a signed-in person asks for a time; staff with permission "appt" confirm / change / decline ----------
+    apptAdd(accId, o) { const r = q('INSERT INTO appt(account_id,created_at,kind,mode,day,slot,phone,note) VALUES(?,?,?,?,?,?,?,?)').run(accId, Date.now(), o.kind, o.mode, o.day, o.slot, o.phone, o.note); return Number(r.lastInsertRowid); },
+    apptActive(accId) { return q("SELECT count(*) c FROM appt WHERE account_id=? AND status IN ('pending','confirmed')").get(accId).c; },
+    apptCountSince(accId, since) { return q('SELECT count(*) c FROM appt WHERE account_id=? AND created_at>=?').get(accId, since).c; },
+    apptDup(accId, day, slot) { return !!q("SELECT 1 FROM appt WHERE account_id=? AND day=? AND slot=? AND status IN ('pending','confirmed')").get(accId, day, slot); },
+    apptMine(accId) { return q('SELECT id,created_at,kind,mode,day,slot,phone,note,status,conf_day,conf_time,staff_note FROM appt WHERE account_id=? ORDER BY id DESC LIMIT 100').all(accId); },
+    apptCancel(accId, id) { return q("UPDATE appt SET status='cancelled' WHERE id=? AND account_id=? AND status IN ('pending','confirmed')").run(id, accId).changes > 0; },
+    apptGet(id) { return q('SELECT * FROM appt WHERE id=?').get(id) || null; },
+    apptList(status) { const w = status && status !== 'all' ? ' WHERE p.status=?' : ''; return q('SELECT p.*, a.name AS asker_name FROM appt p JOIN accounts a ON a.id=p.account_id' + w + " ORDER BY CASE p.status WHEN 'pending' THEN 0 WHEN 'confirmed' THEN 1 ELSE 2 END, p.day, p.id DESC LIMIT 300").all(...(w ? [status] : [])); },
+    apptSet(id, { status, conf_day, conf_time, staff_note, by }) { const c = S.apptGet(id); if (!c) return false; q('UPDATE appt SET status=?, conf_day=?, conf_time=?, staff_note=?, handled_by=?, handled_at=? WHERE id=?').run(status, conf_day === undefined ? c.conf_day : conf_day, conf_time === undefined ? c.conf_time : conf_time, staff_note === undefined ? c.staff_note : staff_note, by, Date.now(), id); return true; },
+    apptCounts() { const r = {}; for (const x of q('SELECT status, count(*) c FROM appt GROUP BY status').all()) r[x.status] = x.c; return r; },
+    // ---------- Islamic Q&A (Dar-ul-Ifta): a signed-in person asks; a scholar (permission "ifta") answers; only answered + public ones are visible to everyone, and never with who asked ----------
+    iftaAsk(accId, { cat, title, body, lang }) { const t = Date.now(); const r = q('INSERT INTO ifta_q(account_id,created_at,cat,title,body,lang) VALUES(?,?,?,?,?,?)').run(accId, t, cat, title, body, lang); return Number(r.lastInsertRowid); },
+    iftaCountSince(accId, since) { return q('SELECT count(*) c FROM ifta_q WHERE account_id=? AND created_at>=?').get(accId, since).c; },
+    iftaDup(accId, title, since) { return !!q('SELECT 1 FROM ifta_q WHERE account_id=? AND title=? AND created_at>=?').get(accId, title, since); },
+    iftaMine(accId) { return q("SELECT id,created_at,cat,title,body,lang,status,answer,answered_at,public FROM ifta_q WHERE account_id=? AND status<>'hidden' ORDER BY id DESC LIMIT 100").all(accId); },
+    iftaPublic(limit = 100) { return q("SELECT id,created_at,cat,title,body,lang,answer,answered_at FROM ifta_q WHERE status='answered' AND public=1 ORDER BY answered_at DESC LIMIT ?").all(Math.min(Math.max(limit | 0, 1), 200)); },
+    iftaWithdraw(accId, id) { return q("DELETE FROM ifta_q WHERE id=? AND account_id=? AND status='new'").run(id, accId).changes > 0; },
+    iftaList(status, term) { const w = [], a = []; if (status && status !== 'all') { w.push('status=?'); a.push(status); } if (term) { w.push('(title LIKE ? OR body LIKE ?)'); a.push('%' + term + '%', '%' + term + '%'); } return q('SELECT i.id,i.created_at,i.cat,i.title,i.body,i.lang,i.status,i.answer,i.answered_by,i.answered_at,i.public,i.note,a.name AS asker_name FROM ifta_q i JOIN accounts a ON a.id=i.account_id' + (w.length ? ' WHERE ' + w.map((x) => x.replace(/\b(title|body|status)\b/g, 'i.$1')).join(' AND ') : '') + ' ORDER BY CASE i.status WHEN \'new\' THEN 0 ELSE 1 END, i.id DESC LIMIT 300').all(...a); },
+    iftaGet(id) { return q('SELECT * FROM ifta_q WHERE id=?').get(id) || null; },
+    iftaAnswer(id, { answer, by, pub }) { return q("UPDATE ifta_q SET answer=?, answered_by=?, answered_at=?, status='answered', public=? WHERE id=?").run(answer, by, Date.now(), pub ? 1 : 0, id).changes > 0; },
+    iftaSet(id, { status, note, pub }) { const c = S.iftaGet(id); if (!c) return false; q('UPDATE ifta_q SET status=?, note=?, public=? WHERE id=?').run(status || c.status, note === undefined ? c.note : note, pub === undefined ? c.public : (pub ? 1 : 0), id); return true; },
+    iftaCounts() { const r = {}; for (const x of q('SELECT status, count(*) c FROM ifta_q GROUP BY status').all()) r[x.status] = x.c; return r; },
     accountByToken(token) { if (!/^[a-f0-9]{64}$/.test(String(token || ''))) return null; const h = K.sha(token), d = q('SELECT account_id,last_seen FROM account_sessions WHERE token_hash=?').get(h); if (!d) return null;
       const a = S.accountById(d.account_id); if (!a || a.status !== 'active') return null; if (a.idle_min > 0 && d.last_seen && now() - d.last_seen > a.idle_min * 60000) { q('DELETE FROM account_sessions WHERE token_hash=?').run(h); return null; } if (!d.last_seen || now() - d.last_seen > 60000) q('UPDATE account_sessions SET last_seen=? WHERE token_hash=?').run(now(), h); return a; },
     accSetIdle: (id, min) => q('UPDATE accounts SET idle_min=? WHERE id=?').run(min, id).changes,

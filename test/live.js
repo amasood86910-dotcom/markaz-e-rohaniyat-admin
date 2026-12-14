@@ -1,0 +1,39 @@
+'use strict';
+const C = require('../src/content');
+const assert = require('node:assert/strict'), crypto = require('node:crypto');
+const { Store } = require('../src/db'), { createServer } = require('../src/server'), K = require('../src/cryptoutil');
+let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++; console.log('  ok  ' + name); } catch (e) { fail++; console.log('FAIL  ' + name + '\n      ' + (e.stack || e).split('\n').slice(0, 3).join('\n      ')); } };
+
+(async () => {
+  const key = crypto.randomBytes(32).toString('hex');
+  const store = Store(':memory:', { keyHex: key, baseUrl: 'https://admin.test' }); 
+  const files = await require('../src/files').open({ dir: require('node:os').tmpdir() + '/mf' + Date.now() }); const srv = createServer(store, { secure: false, trustProxy: false, files, maxUploadMb: 1, maxTotalMb: 3, ...(process.env.IFTA_MAIL ? { sendMail: async () => {} } : {}) }); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = 'http://127.0.0.1:' + srv.address().port, host = '127.0.0.1:' + srv.address().port;
+  const PW = 'Str0ng-Passw0rd!';
+  store.createAdmin('boss', PW, 'owner'); store.createAdmin('edit', PW, 'editor'); store.createAdmin('muf', PW, 'mufti'); store.createAdmin('sup', PW, 'support'); store.createAdmin('adm', PW, 'admin'); store.createAdmin('apm', PW, 'appointment_manager'); store.createAdmin('evm', PW, 'event_manager'); store.createAdmin('mdm', PW, 'media_manager');
+  // current 30s step; the replay marker is rewound so tests can sign in several times within one window
+  const nextCode = (u) => { const a = store.adminByName(u); const step = Math.floor(Date.now() / 30000); store.db.prepare('UPDATE admins SET totp_last=? WHERE id=?').run(step - 1, a.id); return K.hotp(K.b32dec(store.totpSecret(a)), step); };
+  // fresh client with its own cookie jar
+  const client = () => { const c = { cookie: '', csrf: '' };
+    c.req = async (method, url, body, extra = {}) => { const headers = { ...(body !== undefined && !extra.raw ? { 'Content-Type': 'application/json' } : {}), ...(c.cookie ? { Cookie: c.cookie } : {}), ...(method !== 'GET' && extra.origin !== false ? { Origin: extra.origin || 'http://' + host } : {}), ...(method !== 'GET' && c.csrf && !extra.noCsrf ? { 'X-CSRF-Token': c.csrf } : {}), ...(extra.headers || {}) };
+      const r = await fetch(base + url, { method, headers, body: body !== undefined ? (extra.raw ? body : JSON.stringify(body)) : undefined, redirect: 'manual' }); const sc = r.headers.get('set-cookie'); if (sc) c.cookie = sc.split(';')[0];
+      const txt = await r.text(); let j = null; try { j = JSON.parse(txt); } catch {} return { status: r.status, json: j, text: txt, headers: r.headers }; };
+    c.login = async (u, pw = PW) => { const a = await c.req('POST', '/api/login', { username: u, password: pw }); if (a.status !== 200) return a; const b = await c.req('POST', '/api/login/totp', { pending: a.json.pending, code: nextCode(u) }); if (b.status === 200) c.csrf = b.json.csrf; return b; }; return c; };
+  const J = (u, b, tok) => fetch(base + u, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}), Origin: 'https://localhost' }, body: JSON.stringify(b || {}) }).then(async (r) => ({ status: r.status, j: await r.json().catch(() => null) }));
+  const G = (u, tok) => fetch(base + u, { headers: { ...(tok ? { Authorization: 'Bearer ' + tok } : {}) } }).then(async (r) => { const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch {} return { status: r.status, j, text }; });
+  const reg = async (n, email) => (await J('/api/app/register', { name: n, email, password: 'Pass-word-1', device: 'device-' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0') })).j.token;
+  const ali = await reg('Ali Khan', 'ali@example.com'), sara = await reg('Sara', 'sara@example.com');
+  const muf = client(); await muf.login('muf'); const ed = client(); await ed.login('edit'); const sup = client(); await sup.login('sup'); const adm = client(); await adm.login('adm'); const apm = client(); await apm.login('apm'); const evm = client(); await evm.login('evm'); const mdm = client(); await mdm.login('mdm'); const boss = client(); await boss.login('boss');
+  const dayN = (n) => new Date(Date.now() + 5 * 3600000 + n * 86400000).toISOString().slice(0, 10);
+  const L = { kind: 'live', title_en: 'Test live', title_ur: 'لائیو', url: 'https://video.example.org/watch?v=abc', day: dayN(1), start_time: '19:30', end_time: '21:00', status: 'published' };
+  console.log('\nLive & Media');
+  let id;
+  await t('roles: media manager, admin and super admin can; event manager, mufti, editor, support cannot; visitor cannot', async () => { for (const c of [mdm, adm, boss]) assert.equal((await c.req('GET', '/api/live')).status, 200); for (const c of [evm, apm, muf, ed, sup]) assert.equal((await c.req('GET', '/api/live')).status, 403); assert.equal((await fetch(base + '/api/live')).status, 401); const RL = require('../src/roles'); assert.ok(RL.can('media_manager', 'media') && !RL.can('media_manager', 'edit') && !RL.can('media_manager', 'events')); });
+  await t('links must be https with a real host, no password inside; javascript:, http, data: refused', async () => { for (const u of ['http://x.example.org/a', 'javascript:alert(1)', 'data:text/html,hi', 'https://user:pw@x.example.org/', 'https://localhost/', 'ftp://x.example.org', '', 'not a url']) assert.equal((await mdm.req('POST', '/api/live', { ...L, url: u })).status, 400, u); });
+  await t('title, date, time rules; a live item needs a date; a video does not', async () => { for (const o of [{ title_en: '', title_ur: '' }, { day: '2026-02-30' }, { day: '' }, { start_time: '25:00' }, { start_time: '20:00', end_time: '19:00' }]) assert.equal((await mdm.req('POST', '/api/live', { ...L, ...o })).status, 400, JSON.stringify(o)); assert.equal((await mdm.req('POST', '/api/live', { ...L, kind: 'video', day: '', start_time: '', end_time: '' })).status, 200); });
+  await t('a draft is not public; publishing makes it public with server time; unknown kind becomes live', async () => { const r = await mdm.req('POST', '/api/live', { ...L, status: 'draft', kind: 'zzz' }); assert.equal(r.status, 200); id = r.json.id; assert.equal(store.lvGet(id).kind, 'live'); let p = (await G('/api/app/live')).j; assert.ok(!p.items.some((x) => x.id === id)); assert.ok(/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(p.now)); assert.equal((await mdm.req('PUT', `/api/live/${id}`, L)).status, 200); p = (await G('/api/app/live')).j; const it = p.items.find((x) => x.id === id); assert.ok(it && it.url === 'https://video.example.org/watch?v=abc'); assert.ok(!('by' in it) && !('created_at' in it)); });
+  await t('ended items stay in the list as archive; deleting removes; unknown id is 404', async () => { assert.equal((await mdm.req('PUT', `/api/live/${id}`, { ...L, status: 'ended' })).status, 200); assert.equal((await G('/api/app/live')).j.items.find((x) => x.id === id).status, 'ended'); assert.equal((await mdm.req('PUT', '/api/live/99999', L)).status, 404); assert.equal((await mdm.req('DELETE', `/api/live/${id}`)).status, 200); assert.equal((await mdm.req('DELETE', `/api/live/${id}`)).status, 404); });
+  await t('staff actions need CSRF; the public list works without sign-in', async () => { assert.equal((await mdm.req('POST', '/api/live', L, { noCsrf: true })).status, 403); assert.equal((await G('/api/app/live')).status, 200); });
+  await t('text is cleaned and cut', async () => { const r = await mdm.req('POST', '/api/live', { ...L, title_en: 'A\u0000B\u202EC', note_en: 'x'.repeat(2000), status: 'draft' }); const row = store.lvGet(r.json.id); assert.equal(row.title_en, 'ABC'); assert.equal(row.note_en.length, 1000); });
+  console.log(`\n${pass} passed, ${fail} failed`); srv.close(); process.exit(fail ? 1 : 0);
+})();
