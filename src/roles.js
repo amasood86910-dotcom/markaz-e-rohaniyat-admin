@@ -41,6 +41,7 @@ function need(level, method, pathname) {
   if (/^\/api\/events/.test(pathname)) return 'events';
   if (/^\/api\/live/.test(pathname)) return 'media';
   if (/^\/api\/notify\/(broadcast|reminders|sent)/.test(pathname)) return 'notify';
+  if (/^\/api\/storage\//.test(pathname)) return 'settings'; // moving file labels between copy names: Super Admin only
   if (/^\/api\/(users|security)/.test(pathname)) return 'users';
   if (/^\/api\/(audit|email-log)/.test(pathname)) return 'audit';
   if (/^\/api\/accounts\/test-mail/.test(pathname)) return 'settings';
