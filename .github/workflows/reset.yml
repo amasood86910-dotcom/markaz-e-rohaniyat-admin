@@ -1,0 +1,25 @@
+name: Reset admin from admin-package.zip
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replace everything with the clean package
+        run: |
+          set -e
+          test -f admin-package.zip || { echo "admin-package.zip is not in the repo root"; exit 1; }
+          mkdir /tmp/newpkg && unzip -q admin-package.zip -d /tmp/newpkg
+          if [ ! -f /tmp/newpkg/index.js ] || [ ! -f /tmp/newpkg/package.json ] || [ ! -d /tmp/newpkg/src ]; then echo "zip has the wrong layout (index.js, package.json, src must be at the top)"; exit 1; fi
+          git rm -rq --ignore-unmatch -- . ':!.github' ':!LICENSE' ':!README.md' ':!admin-package.zip'
+          find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name LICENSE ! -name README.md ! -name admin-package.zip -exec rm -r {} +
+          cp -a /tmp/newpkg/. .
+          git rm -q --cached admin-package.zip
+          rm admin-package.zip
+          git config user.name "markaz-reset"
+          git config user.email "noreply@github.com"
+          git add -A
+          git commit -m "Reset admin to the clean FINAL build" || echo "nothing to commit"
+          git push
