@@ -76,7 +76,7 @@ const HJ_BUILTIN_CK = /^ck_/; // built-in checklist ids (ck_*) may be hidden / r
 const hjNum = (v, lo, hi, label) => { if (v === undefined || v === null || v === '') return 0; const n = Number(v); if (!Number.isFinite(n) || n < lo || n > hi) throw new VErr(`${label}: ${lo}-${hi}`); return n; };
 // shared list shape: id (a-z0-9_), kind, and Draft by default (on:false) unless the item is a built-in override; defaultOn = true for lists with no rulings
 function hjList(v, name, max, kinds, fn, defaultOn) { const seen = new Set(); return arr(v, max, name + 's').map((x, i) => { x = obj(x, name); const L = `${name} #${i + 1}`; const id = str(x.id, 40, L + ' id', { req: true }); if (!/^[a-z0-9_]{2,40}$/.test(id)) throw new VErr(`${L}: id uses lowercase letters, digits and _ only`); if (seen.has(id)) throw new VErr(`${L}: duplicate id "${id}"`); seen.add(id); const kind = str(x.kind, 20, L + ' kind') || kinds[0]; if (!kinds.includes(kind)) throw new VErr(`${L}: kind must be one of ${kinds.join(', ')}`); const o = fn(x, L); return { id, kind, ...o, on: defaultOn ? x.on !== false : x.on === true }; }); }
-const MY_KEYS = ['profile', 'bookmarks', 'favs', 'books', 'history', 'audio', 'quran', 'tasbeeh', 'courses', 'notifs', 'downloads', 'lang'];
+const MY_KEYS = ['sync', 'profile', 'bookmarks', 'favs', 'books', 'history', 'audio', 'quran', 'tasbeeh', 'courses', 'notifs', 'downloads', 'lang'];
 const KD_KINDS = ['story', 'qaida', 'dua', 'namaz', 'adab', 'names', 'lesson'];
 const KD_LETTERS = ['alif', 'ba', 'ta', 'tha', 'jeem', 'hha', 'kha', 'dal', 'dhal', 'ra', 'zay', 'seen', 'sheen', 'sad', 'dad', 'tta', 'zza', 'ain', 'ghain', 'fa', 'qaf', 'kaf', 'lam', 'meem', 'noon', 'waw', 'ha', 'hamza', 'ya'];
 const KD_BUILTIN_DD = /^dd_/;
