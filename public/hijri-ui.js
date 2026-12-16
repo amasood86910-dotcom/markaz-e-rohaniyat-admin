@@ -24,7 +24,7 @@ async function hijriPage() {
   const mark = () => { dirty = true; st.textContent = 'Unsaved changes'; st.className = 'dirty'; window.__pend = async () => { await save(true); }; window.onbeforeunload = () => 'Unsaved changes'; };
   const save = async (quiet) => {
     const pr = hjProblems(holder.a); if (pr.some(Boolean)) { const m = 'Fix or delete the red rows first (they would be ignored by the app).'; if (quiet) throw new Error(m); toast(m, true); return; }
-    try { await api('PUT', '/api/draft/hijri_anchors', { value: holder.a.slice().sort((p, q) => (p.g < q.g ? -1 : 1)) }); const r = await api('PUT', '/api/draft/hijri_settings', { value: holder.s }); status = r.status; dirty = false; window.__pend = null; window.onbeforeunload = null; st.textContent = 'Saved to the draft'; st.className = 'mu'; if (!quiet) toast('Saved to the draft. Press “Publish to app” on the Dashboard to send it to phones.'); }
+    try { await api('PUT', '/api/draft/hijri_anchors', { value: holder.a.slice().sort((p, q) => (p.g < q.g ? -1 : 1)) }); const r = await api('PUT', '/api/draft/hijri_settings', { value: holder.s }); status = r.status; dirty = false; window.__pend = null; window.onbeforeunload = null; st.textContent = 'Saved to the draft'; st.className = 'mu'; if (!quiet) toast('Saved to draft. Publish from the Dashboard.'); }
     catch (e) { if (quiet) throw e; toast(e.message, true); } };
   const allMonths = () => [...HJ_KNOWN, ...holder.a.filter((a) => /^\d{4}-\d\d-\d\d$/.test(a.g || ''))].sort((p, q) => (p.g < q.g ? -1 : 1));
   const draw = () => {
