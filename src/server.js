@@ -81,7 +81,13 @@ function createServer(store, opts = {}) {
   const mailCode = async (a, purpose) => { const code = store.makeCode(a.id, purpose); await sendMail(a.email, purpose, TPL.codeEmail({ purpose, name: a.name, code })); };
   R('GET', '/api/app/info', null, (c) => A(c, 200, { email_verification: !!sendMail }));
   R('POST', '/api/app/register', null, async (c) => { slow(c, 'RG' + c.ip, 10, 3600000); const b = await readJson(c.req, 2000); const device = devId(b);
-    const a = store.createAccount({ name: b.name, email: b.email, phone: b.phone, password: b.password, verified: !sendMail }); store.audit('app', 'account.register', mask(a.email), c.ip); { const nt = opts.notifyEmail !== undefined ? opts.notifyEmail : process.env.ADMIN_NOTIFY_EMAIL; if (sendMail && nt && /^[^\s@<>]+@[^\s@<>]+$/.test(nt)) sendMail(nt, 'admin-notify', TPL.newAccountEmail({ name: a.name, email: a.email })).catch((e) => store.audit('app', 'admin.notify.fail', String(e.message).slice(0, 100), c.ip)); }
+    // memberships ON: an account is created only together with a valid premium code (registered = premium); OFF / nothing published: as before
+    const needCode = (() => { const p = store.published(); if (!p) return false; try { const pr = JSON.parse(p.output_json).protect || {}; return pr.members_on !== false && pr.reg_code !== false; } catch (e) { return false; } })();
+    const pcode = String(b.code || '').trim().toUpperCase();
+    if (needCode) { if (!pcode) { const e = new HttpErr(403, 'A premium code is required to create an account / اکاؤنٹ بنانے کے لیے پریمیم کوڈ ضروری ہے'); e.code = 'code_required'; throw e; } if (!store.codeUsable(pcode)) throw new HttpErr(403, 'This premium code is not valid, is already used, or has expired / کوڈ درست نہیں، استعمال ہو چکا ہے یا میعاد ختم'); }
+    const a = store.createAccount({ name: b.name, email: b.email, phone: b.phone, password: b.password, verified: !sendMail });
+    if (needCode) { try { store.redeem(a.id, pcode); } catch (e) { store.dropAccount(a.id); throw e; } }
+    store.audit('app', 'account.register', mask(a.email), c.ip); { const nt = opts.notifyEmail !== undefined ? opts.notifyEmail : process.env.ADMIN_NOTIFY_EMAIL; if (sendMail && nt && /^[^\s@<>]+@[^\s@<>]+$/.test(nt)) sendMail(nt, 'admin-notify', TPL.newAccountEmail({ name: a.name, email: a.email })).catch((e) => store.audit('app', 'admin.notify.fail', String(e.message).slice(0, 100), c.ip)); }
     if (!sendMail) return A(c, 200, { token: store.accNewSession(a, device, c.ip), account: accView(a) });
     let sent = true; try { await mailCode(a, 'verify'); } catch (e) { sent = false; store.audit('app', 'account.mail.fail', e.message.slice(0, 120), c.ip); } A(c, 200, { need_verify: true, mail_sent: sent }); });
   R('POST', '/api/app/verify', null, async (c) => { const b = await readJson(c.req, 1000); const device = devId(b); slow(c, 'VF' + c.ip, 20, 3600000); const a = store.accountByEmail(b.email);

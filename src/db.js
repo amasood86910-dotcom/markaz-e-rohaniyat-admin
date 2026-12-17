@@ -456,6 +456,9 @@ function Store(file, { keyHex, baseUrl }) {
     markVerified: (id) => q('UPDATE accounts SET verified=1 WHERE id=?').run(id).changes,
     accSetPassword(id, pw, keepToken) { pw = S.accPw(pw); return tx(() => { q('UPDATE accounts SET pass=? WHERE id=?').run(K.hashPassword(pw), id); q('DELETE FROM account_sessions WHERE account_id=? AND token_hash<>?').run(id, keepToken ? K.sha(keepToken) : ''); }); },
     // premium comes from a "member" row (so expiry, switch-off and signed links work as before). A premium code can be redeemed onto an account.
+    // registration with premium: a code can start an account only if it is a real, unused, unexpired, non-auto code
+    codeUsable(code) { const m = q('SELECT * FROM members WHERE code=?').get(String(code || '').trim().toUpperCase()); return !!m && !m.auto && S.memberOk(m) && !m.account_id; },
+    dropAccount: (id) => q('DELETE FROM accounts WHERE id=?').run(id).changes,
     redeem(accId, code) { const bad = () => { const e = new C.VErr('This premium code is not valid, is already used, or has expired / کوڈ درست نہیں، استعمال ہو چکا ہے یا میعاد ختم'); e.status = 403; return e; };
       const m = q('SELECT * FROM members WHERE code=?').get(String(code || '').trim().toUpperCase()); if (!m || m.auto || !S.memberOk(m) || (m.account_id && m.account_id !== accId)) throw bad();
       return tx(() => { const a = S.accountById(accId); if (a.member_id && a.member_id !== m.id) { const old = S.memberById(a.member_id); if (old && old.auto) q('DELETE FROM members WHERE id=?').run(old.id); else if (old) q('UPDATE members SET account_id=NULL WHERE id=?').run(old.id); }
