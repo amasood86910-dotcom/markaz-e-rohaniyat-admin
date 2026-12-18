@@ -81,6 +81,7 @@ CREATE INDEX IF NOT EXISTS ix_trash_at ON trash(at);
 CREATE INDEX IF NOT EXISTS ix_email_at ON email_log(at); CREATE INDEX IF NOT EXISTS ix_audit_at ON audit(at); CREATE INDEX IF NOT EXISTS ix_drafts_upd ON drafts(updated_at);`);
 
   { const cc = db.prepare('PRAGMA table_info(ac_courses)').all(); if (cc.length && !cc.some((c) => c.name === 'owner')) db.exec('ALTER TABLE ac_courses ADD COLUMN owner TEXT'); } // Academy: the teacher who owns a course
+  { const cc = db.prepare('PRAGMA table_info(ac_courses)').all(); if (cc.length && !cc.some((c) => c.name === 'category')) db.exec("ALTER TABLE ac_courses ADD COLUMN category TEXT NOT NULL DEFAULT ''"); } // Academy: one of 8 categories (empty = none); a plain added column, no table rebuild, every row kept
   { // roles: older databases only allow owner/publisher/editor; rebuild the admins table once (backup file first), keeping every row and id
     const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='admins'").get() || {}).sql || '';
     if (/'owner'/.test(sql) || (sql && !/'teacher'/.test(sql))) {
@@ -318,10 +319,10 @@ function Store(file, { keyHex, baseUrl }) {
     lvPublic() { return q("SELECT id,kind,title_ur,title_en,note_ur,note_en,url,day,start_time,end_time,status FROM live_items WHERE status IN ('published','ended') ORDER BY day DESC, start_time DESC, id DESC LIMIT 150").all(); },
     // ---------- Online Academy (Phase 1): courses, lessons with a review workflow, enrolment, progress ----------
     acCourseAll() { return q('SELECT c.*, (SELECT count(*) FROM ac_lessons l WHERE l.course_id=c.id) AS lessons, (SELECT count(*) FROM ac_lessons l WHERE l.course_id=c.id AND l.status=\'published\') AS lessons_pub, (SELECT count(*) FROM ac_enroll e WHERE e.course_id=c.id) AS students FROM ac_courses c ORDER BY c.sort, c.id').all(); },
-    acCoursePublic() { return q("SELECT c.id,c.title_ur,c.title_en,c.desc_ur,c.desc_en,c.level,c.teacher,(SELECT count(*) FROM ac_lessons l WHERE l.course_id=c.id AND l.status='published') AS lessons FROM ac_courses c WHERE c.status='published' ORDER BY c.sort, c.id").all(); },
+    acCoursePublic() { return q("SELECT c.id,c.title_ur,c.title_en,c.desc_ur,c.desc_en,c.level,c.teacher,c.category,(SELECT count(*) FROM ac_lessons l WHERE l.course_id=c.id AND l.status='published') AS lessons FROM ac_courses c WHERE c.status='published' ORDER BY c.sort, c.id").all(); },
     acCourseGet(id) { return q('SELECT * FROM ac_courses WHERE id=?').get(id) || null; },
-    acCourseAdd(o, by, owner) { const t = Date.now(); return Number(q('INSERT INTO ac_courses(created_at,updated_at,title_ur,title_en,desc_ur,desc_en,level,teacher,sort,status,by,owner) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(t, t, o.title_ur, o.title_en, o.desc_ur, o.desc_en, o.level, o.teacher, o.sort, o.status, by, owner || null).lastInsertRowid); },
-    acCourseUpdate(id, o, by, owner) { return q('UPDATE ac_courses SET updated_at=?,title_ur=?,title_en=?,desc_ur=?,desc_en=?,level=?,teacher=?,sort=?,status=?,by=?,owner=COALESCE(?,owner) WHERE id=?').run(Date.now(), o.title_ur, o.title_en, o.desc_ur, o.desc_en, o.level, o.teacher, o.sort, o.status, by, owner === undefined ? null : owner, id).changes > 0; },
+    acCourseAdd(o, by, owner) { const t = Date.now(); return Number(q('INSERT INTO ac_courses(created_at,updated_at,title_ur,title_en,desc_ur,desc_en,level,teacher,sort,status,by,owner,category) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(t, t, o.title_ur, o.title_en, o.desc_ur, o.desc_en, o.level, o.teacher, o.sort, o.status, by, owner || null, o.category || '').lastInsertRowid); },
+    acCourseUpdate(id, o, by, owner) { return q('UPDATE ac_courses SET updated_at=?,title_ur=?,title_en=?,desc_ur=?,desc_en=?,level=?,teacher=?,sort=?,status=?,by=?,owner=COALESCE(?,owner),category=? WHERE id=?').run(Date.now(), o.title_ur, o.title_en, o.desc_ur, o.desc_en, o.level, o.teacher, o.sort, o.status, by, owner === undefined ? null : owner, o.category || '', id).changes > 0; },
     acCourseStudents(id) { return q('SELECT count(*) AS n FROM ac_enroll WHERE course_id=?').get(id).n; },
     acCourseDelete(id) { return q('DELETE FROM ac_courses WHERE id=?').run(id).changes > 0; },
     acLessons(courseId) { return q('SELECT * FROM ac_lessons WHERE course_id=? ORDER BY sort, id').all(courseId); },
