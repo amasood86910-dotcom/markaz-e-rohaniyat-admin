@@ -101,6 +101,7 @@ DROP TABLE admins; ALTER TABLE admins_new RENAME TO admins; COMMIT;`);
   }
   { const cols = db.prepare('PRAGMA table_info(members)').all().map((c) => c.name); if (!cols.includes('account_id')) db.exec('ALTER TABLE members ADD COLUMN account_id INTEGER'); if (!cols.includes('auto')) db.exec('ALTER TABLE members ADD COLUMN auto INTEGER NOT NULL DEFAULT 0'); }
   { const cols = db.prepare('PRAGMA table_info(accounts)').all().map((c) => c.name); if (!cols.includes('idle_min')) db.exec('ALTER TABLE accounts ADD COLUMN idle_min INTEGER NOT NULL DEFAULT 0'); }
+  { const cols = db.prepare('PRAGMA table_info(accounts)').all().map((c) => c.name); if (!cols.includes('settings')) db.exec("ALTER TABLE accounts ADD COLUMN settings TEXT NOT NULL DEFAULT ''"); if (!cols.includes('settings_at')) db.exec('ALTER TABLE accounts ADD COLUMN settings_at INTEGER NOT NULL DEFAULT 0'); } // display settings of a registered account (theme, colours, font size ...); one small JSON text, restored on a new phone after sign-in
   return db;
 }
 
@@ -444,6 +445,8 @@ function Store(file, { keyHex, baseUrl }) {
     accountByToken(token) { if (!/^[a-f0-9]{64}$/.test(String(token || ''))) return null; const h = K.sha(token), d = q('SELECT account_id,last_seen FROM account_sessions WHERE token_hash=?').get(h); if (!d) return null;
       const a = S.accountById(d.account_id); if (!a || a.status !== 'active') return null; if (a.idle_min > 0 && d.last_seen && now() - d.last_seen > a.idle_min * 60000) { q('DELETE FROM account_sessions WHERE token_hash=?').run(h); return null; } if (!d.last_seen || now() - d.last_seen > 60000) q('UPDATE account_sessions SET last_seen=? WHERE token_hash=?').run(now(), h); return a; },
     accSetIdle: (id, min) => q('UPDATE accounts SET idle_min=? WHERE id=?').run(min, id).changes,
+    accSettingsGet: (id) => { const r = q('SELECT settings, settings_at FROM accounts WHERE id=?').get(id); if (!r || !r.settings) return { settings: null, updated_at: r ? r.settings_at : 0 }; try { return { settings: JSON.parse(r.settings), updated_at: r.settings_at }; } catch { return { settings: null, updated_at: r.settings_at }; } },
+    accSettingsSet: (id, json) => { const at = now(); q('UPDATE accounts SET settings=?, settings_at=? WHERE id=?').run(json, at, id); return at; },
     accDeviceList: (id) => q('SELECT device,created_at,last_seen FROM account_sessions WHERE account_id=? ORDER BY created_at DESC').all(id),
     accLogout: (token) => q('DELETE FROM account_sessions WHERE token_hash=?').run(K.sha(String(token || ''))).changes,
     resetAccountDevices: (id) => q('DELETE FROM account_sessions WHERE account_id=?').run(id).changes,

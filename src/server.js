@@ -110,6 +110,16 @@ function createServer(store, opts = {}) {
   R('PUT', '/api/app/prefs', null, async (c) => { const a = needAcc(c); const b = await readJson(c.req, 500); slow(c, 'PF' + a.id, 60, 3600000);
     const on = b.auto_logout === true, n = Number(b.timeout_min); if (on && !(Number.isInteger(n) && n >= 5 && n <= 120)) throw new HttpErr(400, 'Session timeout must be a whole number from 5 to 120 minutes / سیشن ٹائم آؤٹ 5 سے 120 منٹ کے درمیان ہو');
     store.accSetIdle(a.id, on ? n : 0); store.audit('app', 'account.prefs', mask(a.email), c.ip); A(c, 200, { auto_logout: on, timeout_min: on ? n : 15 }); });
+  // Display settings of the signed-in account (theme, colours, font size, language, city, reminders ...). Only accounts have them: a phone without an account keeps its settings on the phone only.
+  // The list below is the whole allow-list: anything else is refused, so this can never become a general storage place. The app lock PIN is NOT stored here.
+  const SETTING_KEYS = ['lang', 'theme', 'pal', 'bgs', 'cc', 'cs', 'gl', 'cst', 'dz', 'hc', 'fs', 'rem', 'azn', 'ho', 'hu', 'lm', 'city', 'loc', 'pcn', 'qa', 'nf', 'af'];
+  const settingOk = (v, d) => { if (v === null || typeof v === 'boolean') return true; if (typeof v === 'number') return Number.isFinite(v); if (typeof v === 'string') return v.length <= 300; if (d > 3) return false; if (Array.isArray(v)) return v.length <= 60 && v.every((x) => settingOk(x, d + 1)); if (typeof v === 'object') { const ks = Object.keys(v); return ks.length <= 40 && ks.every((k) => k.length <= 40 && settingOk(v[k], d + 1)); } return false; };
+  R('GET', '/api/app/settings', null, (c) => { const a = needAcc(c); A(c, 200, store.accSettingsGet(a.id)); });
+  R('PUT', '/api/app/settings', null, async (c) => { const a = needAcc(c); const b = await readJson(c.req, 12000); slow(c, 'SS' + a.id, 120, 3600000);
+    const o = b && b.settings; if (!o || typeof o !== 'object' || Array.isArray(o)) throw new HttpErr(400, 'settings must be an object');
+    const out = {}; for (const k of Object.keys(o)) { if (!SETTING_KEYS.includes(k)) throw new HttpErr(400, 'Unknown setting: ' + k.slice(0, 20)); if (!settingOk(o[k], 0)) throw new HttpErr(400, 'Bad value for ' + k); out[k] = o[k]; }
+    const json = JSON.stringify(out); if (json.length > 8000) throw new HttpErr(400, 'Settings are too large');
+    A(c, 200, { ok: true, updated_at: store.accSettingsSet(a.id, json) }); });
   // Signs the account out on EVERY device, including the one that asks.
   R('POST', '/api/app/logout-all', null, (c) => { const a = needAcc(c); slow(c, 'LA' + a.id, 10, 3600000); const n = store.resetAccountDevices(a.id); store.audit('app', 'account.logout_all', `${mask(a.email)} sessions=${n}`, c.ip); A(c, 200, { ok: true, sessions_closed: n }); });
   // Only the signed-in person's own data. No password hash, no tokens, no other accounts, no admin data.
