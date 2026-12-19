@@ -5,7 +5,7 @@ const { Store } = require('../src/db'), { createServer } = require('../src/serve
 let pass = 0, fail = 0; const t = async (n, f) => { try { await f(); pass++; console.log('  ok  ' + n); } catch (e) { fail++; console.log('FAIL  ' + n + ' :: ' + String(e.message).replace(/\s+/g, ' ').slice(0, 300)); } };
 const FX = (n) => fs.readFileSync(path.join(__dirname, 'fixtures', n)); const PW = 'Str0ng-Passw0rd!'; const b64 = (b) => Buffer.from(b).toString('base64');
 (async () => {
-  const store = Store(':memory:', { keyHex: crypto.randomBytes(32).toString('hex'), baseUrl: 'http://127.0.0.1' }); const srv = createServer(store, { secure: false, trustProxy: false });
+  const store = Store(':memory:', { keyHex: crypto.randomBytes(32).toString('hex'), baseUrl: 'http://127.0.0.1' }); const srv = createServer(store, { testFreeReg: true, secure: false, trustProxy: false });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
   for (const [u, r] of [['boss', 'super_admin'], ['editor1', 'editor'], ['review1', 'reviewer'], ['support1', 'support']]) store.createAdmin(u, PW, r);
   const login = async (u) => { const call = (m, p, b, h) => fetch(base + p, { method: m, headers: { Origin: base, 'content-type': 'application/json', ...(h || {}) }, body: m === 'GET' ? undefined : JSON.stringify(b || {}) });

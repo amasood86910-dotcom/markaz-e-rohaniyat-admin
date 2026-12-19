@@ -7,7 +7,7 @@ let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++
 (async () => {
   const key = crypto.randomBytes(32).toString('hex');
   const store = Store(':memory:', { keyHex: key, baseUrl: 'https://admin.test' }); 
-  const files = await require('../src/files').open({ dir: require('node:os').tmpdir() + '/mf' + Date.now() }); const srv = createServer(store, { secure: false, trustProxy: false, files, maxUploadMb: 1, maxTotalMb: 3, ...(process.env.IFTA_MAIL ? { sendMail: async () => {} } : {}) }); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const files = await require('../src/files').open({ dir: require('node:os').tmpdir() + '/mf' + Date.now() }); const srv = createServer(store, { testFreeReg: true, secure: false, trustProxy: false, files, maxUploadMb: 1, maxTotalMb: 3, ...(process.env.IFTA_MAIL ? { sendMail: async () => {} } : {}) }); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + srv.address().port, host = '127.0.0.1:' + srv.address().port;
   const PW = 'Str0ng-Passw0rd!';
   store.createAdmin('boss', PW, 'owner'); store.createAdmin('edit', PW, 'editor'); store.createAdmin('muf', PW, 'mufti'); store.createAdmin('sup', PW, 'support'); store.createAdmin('adm', PW, 'admin'); store.createAdmin('apm', PW, 'appointment_manager');

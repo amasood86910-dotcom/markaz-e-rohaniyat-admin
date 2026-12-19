@@ -8,7 +8,7 @@ const raw = (port, method, path, headers = {}, body) => new Promise((ok, bad) =>
 (async () => {
   const store = Store(':memory:', { keyHex: crypto.randomBytes(32).toString('hex'), baseUrl: 'http://127.0.0.1' }); store.createAdmin('boss', PW, 'super_admin');
   const files = await require('../src/files').open({ dir: os.tmpdir() + '/sec' + Date.now() });
-  const srv = createServer(store, { secure: true, trustProxy: true, files, sendMail: async () => true, mailRetryDelays: [0] }); await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const port = srv.address().port, base = 'http://127.0.0.1:' + port;
+  const srv = createServer(store, { testFreeReg: true, secure: true, trustProxy: true, files, sendMail: async () => true, mailRetryDelays: [0] }); await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const port = srv.address().port, base = 'http://127.0.0.1:' + port;
   const J = (m, p, b, h = {}) => raw(port, m, p, { 'content-type': 'application/json', origin: base, ...h }, b === undefined ? undefined : JSON.stringify(b)).then((r) => ({ ...r, json: (() => { try { return JSON.parse(r.body); } catch { return {}; } })() }));
   const l = (await J('POST', '/api/login', { username: 'boss', password: PW })).json; const lr = await J('POST', '/api/login/totp', { pending: l.pending, code: K.hotp(K.b32dec(store.totpSecret(store.adminByName('boss'))), Math.floor(Date.now() / 30000)) });
   const cookie = lr.headers['set-cookie'].map((c) => c.split(';')[0]).join('; '), csrf = lr.json.csrf; const A = { cookie, 'x-csrf-token': csrf };

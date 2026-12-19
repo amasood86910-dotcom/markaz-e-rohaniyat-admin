@@ -5,7 +5,7 @@ const { Store } = require('../src/db'), { createServer } = require('../src/serve
 (async () => {
   const store = Store(':memory:', { keyHex: crypto.randomBytes(32).toString('hex'), baseUrl: 'https://admin.test' });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mfbig')); const files = await require('../src/files').open({ dir: dir + '/f' });
-  const srv = createServer(store, { secure: false, trustProxy: false, files }); await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
+  const srv = createServer(store, { testFreeReg: true, secure: false, trustProxy: false, files }); await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
   store.createAdmin('pub', 'Str0ng-Passw0rd!', 'publisher'); const a = store.adminByName('pub'); const step = Math.floor(Date.now() / 30000); store.db.prepare('UPDATE admins SET totp_last=? WHERE id=?').run(step - 1, a.id);
   const j = (r) => r.json(); let cookie = '';
   const l = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ username: 'pub', password: 'Str0ng-Passw0rd!' }) }); const lj = await j(l);

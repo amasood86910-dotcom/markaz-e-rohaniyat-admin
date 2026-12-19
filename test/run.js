@@ -6,7 +6,7 @@ let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++
 (async () => {
   const key = crypto.randomBytes(32).toString('hex');
   const store = Store(':memory:', { keyHex: key, baseUrl: 'https://admin.test' });
-  const srv = createServer(store, { secure: false, trustProxy: false }); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const srv = createServer(store, { testFreeReg: true, secure: false, trustProxy: false }); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + srv.address().port, host = '127.0.0.1:' + srv.address().port;
   const PW = 'Str0ng-Passw0rd!';
   store.createAdmin('boss', PW, 'owner'); store.createAdmin('edit', PW, 'editor'); store.createAdmin('pub', PW, 'publisher');
@@ -103,7 +103,7 @@ let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++
   await t('logout invalidates the session', async () => { const c = client(); await c.login('boss'); assert.equal((await c.req('POST', '/api/logout', {})).status, 200); const old = c.cookie; c.cookie = old; assert.equal((await c.req('GET', '/api/me')).status, 401); });
 
   console.log('\nHTTPS enforcement');
-  await t('secure mode refuses plain http', async () => { const s2 = createServer(store, { secure: true, trustProxy: false }); await new Promise((r) => s2.listen(0, '127.0.0.1', r)); const r = await fetch(`http://127.0.0.1:${s2.address().port}/api/login`, { method: 'POST' }); assert.equal(r.status, 426); const s3 = createServer(store, { secure: true, trustProxy: true }); await new Promise((r2) => s3.listen(0, '127.0.0.1', r2)); const ok = await fetch(`http://127.0.0.1:${s3.address().port}/health`, { headers: { 'x-forwarded-proto': 'https' } }); assert.equal(ok.status, 200); assert.equal((await fetch(`http://127.0.0.1:${s3.address().port}/health`)).status, 200); const bad = await fetch(`http://127.0.0.1:${s3.address().port}/api/login`, { method: 'POST', headers: { 'x-forwarded-proto': 'http' } }); assert.equal(bad.status, 426); s2.close(); s3.close(); });
+  await t('secure mode refuses plain http', async () => { const s2 = createServer(store, { testFreeReg: true, secure: true, trustProxy: false }); await new Promise((r) => s2.listen(0, '127.0.0.1', r)); const r = await fetch(`http://127.0.0.1:${s2.address().port}/api/login`, { method: 'POST' }); assert.equal(r.status, 426); const s3 = createServer(store, { testFreeReg: true, secure: true, trustProxy: true }); await new Promise((r2) => s3.listen(0, '127.0.0.1', r2)); const ok = await fetch(`http://127.0.0.1:${s3.address().port}/health`, { headers: { 'x-forwarded-proto': 'https' } }); assert.equal(ok.status, 200); assert.equal((await fetch(`http://127.0.0.1:${s3.address().port}/health`)).status, 200); const bad = await fetch(`http://127.0.0.1:${s3.address().port}/api/login`, { method: 'POST', headers: { 'x-forwarded-proto': 'http' } }); assert.equal(bad.status, 426); s2.close(); s3.close(); });
 
   console.log(`\n${pass} passed, ${fail} failed`); srv.close(); store.close(); process.exit(fail ? 1 : 0);
 })();

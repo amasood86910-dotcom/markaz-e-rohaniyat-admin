@@ -5,7 +5,7 @@ const { Store } = require('../src/db'), { createServer } = require('../src/serve
 let pass = 0, fail = 0; const t = async (n, f) => { try { await f(); pass++; console.log('  ok  ' + n); } catch (e) { fail++; console.log('FAIL  ' + n + '\n      ' + (e.stack || e).split('\n').slice(0, 3).join('\n      ')); } };
 (async () => {
   const store = Store(':memory:', { keyHex: crypto.randomBytes(32).toString('hex'), baseUrl: 'https://admin.test' });
-  const srv = createServer(store, { secure: false, trustProxy: false }); await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
+  const srv = createServer(store, { testFreeReg: true, secure: false, trustProxy: false }); await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const base = 'http://127.0.0.1:' + srv.address().port;
   const J = async (m, u, b, tok) => { const r = await fetch(base + u, { method: m, headers: { 'Content-Type': 'application/json', Origin: 'https://localhost', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) }, body: b === undefined ? undefined : JSON.stringify(b) }); return { status: r.status, j: await r.json().catch(() => null) }; };
   const mk = (email, name) => store.createAccount({ email, name, phone: '0300', password: 'Pass-word-1', verified: true });
   mk('ali@example.com', 'Ali'); mk('sara@example.com', 'Sara');

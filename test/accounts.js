@@ -7,7 +7,7 @@ let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++
 (async () => {
   const key = crypto.randomBytes(32).toString('hex');
   const store = Store(':memory:', { keyHex: key, baseUrl: 'https://admin.test' }); const mails = []; const sendMail = async (to, sub, txt) => { if (to.startsWith('fail@')) throw new Error('smtp down'); mails.push({ to, sub, txt }); };
-  const files = await require('../src/files').open({ dir: require('node:os').tmpdir() + '/mf' + Date.now() }); const srv = createServer(store, { secure: false, trustProxy: false, files, maxUploadMb: 1, maxTotalMb: 3, sendMail }); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const files = await require('../src/files').open({ dir: require('node:os').tmpdir() + '/mf' + Date.now() }); const srv = createServer(store, { testFreeReg: true, secure: false, trustProxy: false, files, maxUploadMb: 1, maxTotalMb: 3, sendMail }); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + srv.address().port, host = '127.0.0.1:' + srv.address().port;
   const PW = 'Str0ng-Passw0rd!';
   store.createAdmin('boss', PW, 'owner'); store.createAdmin('edit', PW, 'editor'); store.createAdmin('pub', PW, 'publisher');
@@ -95,7 +95,7 @@ let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++
 
   console.log('\nWithout an email server');
   await t('no SMTP: register signs in at once (no verification) and reset is by the admin', async () => {
-    const s2 = Store(':memory:', { keyHex: crypto.randomBytes(32).toString('hex'), baseUrl: 'https://admin.test' }); const srv2 = createServer(s2, { secure: false, trustProxy: false }); await new Promise((r) => srv2.listen(0, '127.0.0.1', r)); const b2 = 'http://127.0.0.1:' + srv2.address().port;
+    const s2 = Store(':memory:', { keyHex: crypto.randomBytes(32).toString('hex'), baseUrl: 'https://admin.test' }); const srv2 = createServer(s2, { testFreeReg: true, secure: false, trustProxy: false }); await new Promise((r) => srv2.listen(0, '127.0.0.1', r)); const b2 = 'http://127.0.0.1:' + srv2.address().port;
     const r = await (await fetch(b2 + '/api/app/register', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://localhost' }, body: JSON.stringify({ name: 'N', email: 'n@example.com', password: PWD, device: D(1) }) })).json(); assert.match(r.token, /^[a-f0-9]{64}$/); assert.equal(r.account.premium, false);
     const f = await (await fetch(b2 + '/api/app/forgot', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://localhost' }, body: JSON.stringify({ email: 'n@example.com' }) })).json(); assert.equal(f.email_on, false); srv2.close(); });
 
