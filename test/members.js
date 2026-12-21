@@ -28,7 +28,7 @@ let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++
   const put = async (s, v) => { const r = await boss.req('PUT', '/api/draft/' + s, { value: v }); if (r.status !== 200) throw new Error(s + ': ' + r.text); return r; };
   const puts = [];
   await put('naat', [{ group: 'naat', title_ur: 'نعت', audio: pubF.url }]); await put('media', [{ title: 'Secret', category: 'x', url: privF.url }]);
-  await put('wazaif', [{ title_ur: 'خفیہ وظیفہ', title_en: 'SECRET-WAZIFA', text_ur: 'متن' }]); store.verifyRebaseline('test'); // this test is about locked sections, not review: treat the sample wazifa as already verified
+  await put('wazaif', [{ title_ur: 'خفیہ وظیفہ', title_en: 'SECRET-WAZIFA', text_ur: 'متن', ref: 'ماخذ', verified: true }]); store.verifyRebaseline('test'); // this test is about locked sections, not review: treat the sample wazifa as already verified
   await put('protect', { members_on: true, prem_wazaif: true, prem_av: true, prem_amal: true, prem_bayat: true, prem_gal: true, prem_taw: true });
   const pubd = await boss.req('POST', '/api/publish', { note: 'm' });
   const getJ = async (u, h = {}) => { const r = await fetch(base + u, { headers: h }); const x = await r.text(); let j = null; try { j = JSON.parse(x); } catch {} return { status: r.status, j, x, headers: r.headers }; };

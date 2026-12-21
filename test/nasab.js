@@ -14,7 +14,7 @@ t('verification gate: nothing reaches the app unless Verified + Published; Draft
   const base = { nasab_people: [{ id: 'p1', name_en: 'N', refs: 'R', on: true }] }; const cl = C.cleanAll(base);
   const ver = (ok) => ({ base: true, items: ok ? { ['nasab_people:' + C.vfp(cl.nasab_people[0])]: { vs: 'published' } } : {} });
   assert.strictEqual(C.build({ ...base, verification: ver(false) }, 'https://x.example').nasab_people.length, 0);
-  assert.strictEqual(C.build({ ...base, verification: ver(true) }, 'https://x.example').nasab_people.length, 1);
+  assert.strictEqual(C.build({ ...base, verification: ver(true) }, 'https://x.example').nasab_people.length, 0, 'Published alone is not enough'); assert.strictEqual(C.build({ nasab_people: [{ ...base.nasab_people[0], verified: true }], verification: ver(false) }, 'https://x.example').nasab_people.length, 1);
   assert.strictEqual(C.build({ nasab_people: [{ ...base.nasab_people[0], bio_en: 'edited' }], verification: ver(true) }, 'https://x.example').nasab_people.length, 0);
   const draft = { nasab_people: [{ id: 'p1', name_en: 'N' }] }; assert.strictEqual(C.build(draft, 'https://x.example').nasab_people.length, 0); assert.strictEqual(C.build(draft, 'https://x.example', { keepHidden: true }).nasab_people.length, 1); });
 console.log(`\n${pass} passed`);

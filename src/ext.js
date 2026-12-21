@@ -41,7 +41,7 @@ module.exports = function ext({ R, store, C, RL, HttpErr, readJson, opts }) {
     sections.sort((a, b) => b.n - a.n);
     const acc = { total: db.prepare('SELECT count(*) c FROM accounts').get().c, active: db.prepare('SELECT count(*) c FROM accounts WHERE last_login>?').get(Date.now() - 30 * DAY).c, blocked: db.prepare("SELECT count(*) c FROM accounts WHERE status='blocked'").get().c };
     acc.inactive = Math.max(0, acc.total - acc.active - acc.blocked); const V = { pending: 0, review: 0, verified: 0, rejected: 0, published: 0, legacy: 0 };
-    for (const sc of C.VSECS) for (const it of o[sc]) { const r = o.verification.items[sc + ':' + C.vfp(it)]; V[r ? r.vs : 'pending']++; }
+    for (const sc of C.VSECS) for (const it of o[sc]) { const r = o.verification.items[sc + ':' + C.vfp(it)]; const vs = r ? r.vs : 'pending'; if (vs === 'pending' && it.verified === true) V.verified++; else V[vs]++; } // an item with the Khanqah tick + source is ready, not pending
     c.send(200, { from, to, days: Object.values(days), sections: sections.slice(0, 15), accounts: acc, verification: V, totals: { items: sections.reduce((a, x) => a + x.n, 0) } });
   });
 

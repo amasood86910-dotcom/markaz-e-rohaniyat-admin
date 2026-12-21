@@ -19,8 +19,9 @@ t('verification gate: a published step / dua / FAQ reaches the app ONLY when it 
   const base = { hajj_steps: items, hajj_duas: dua, hajj_faq: faq }; const clean = C.cleanAll(base);
   const fp = (sc) => sc + ':' + C.vfp(clean[sc][0]); const ver = (ok) => ({ base: true, items: ok ? Object.fromEntries(['hajj_steps', 'hajj_duas', 'hajj_faq'].map((s) => [fp(s), { vs: 'published' }])) : {} });
   let o = C.build({ ...base, verification: ver(false) }, 'https://x.example'); assert.strictEqual(o.hajj_steps.length + o.hajj_duas.length + o.hajj_faq.length, 0, 'unverified must be hidden');
-  o = C.build({ ...base, verification: ver(true) }, 'https://x.example'); assert.strictEqual(o.hajj_steps.length + o.hajj_duas.length + o.hajj_faq.length, 3);
+  o = C.build({ ...base, verification: ver(true) }, 'https://x.example'); assert.strictEqual(o.hajj_steps.length + o.hajj_duas.length + o.hajj_faq.length, 0, 'Published alone is not enough: Khanqah tick + source needed');
+  const tk = { hajj_steps: [{ ...items[0], refs: 'R', verified: true }], hajj_duas: [{ ...dua[0], src: 'S', verified: true }], hajj_faq: [{ ...faq[0], src: 'S', verified: true }] }; o = C.build({ ...tk, verification: ver(false) }, 'https://x.example'); assert.strictEqual(o.hajj_steps.length + o.hajj_duas.length + o.hajj_faq.length, 3);
   const edited = { ...base, hajj_steps: [{ ...items[0], desc_en: 'changed text' }], verification: ver(true) }; assert.strictEqual(C.build(edited, 'https://x.example').hajj_steps.length, 0, 'an edited step must need review again');
-  const toggled = { ...base, hajj_steps: [{ ...items[0], on: true }], verification: ver(true) }; assert.strictEqual(C.build(toggled, 'https://x.example').hajj_steps.length, 1); });
+  const toggled = { ...base, hajj_steps: [{ ...items[0], on: true, refs: 'R', verified: true }], verification: ver(false) }; assert.strictEqual(C.build(toggled, 'https://x.example').hajj_steps.length, 1); });
 t('hostile text is stored as plain text and the whole content still cleans (cleanAll)', () => { const r = C.cleanAll({ hajj_steps: [{ id: 'x1', title_en: '<script>1</script>' }] }); assert.strictEqual(r.hajj_steps[0].title_en, '<script>1</script>'); assert.deepStrictEqual(r.hajj_faq, []); });
 console.log(`\n${pass} passed`);
