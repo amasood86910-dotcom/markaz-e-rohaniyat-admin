@@ -31,6 +31,8 @@ async function openMysql(env = process.env, driver) {
         async load() { let [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshots WHERE k = ?', [key]);
           if (!r || !r[0]) { try { [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshot WHERE id = 1'); } catch { r = []; } } // copy made by the first version of this feature
           return r && r[0] ? await this.unpack(r[0]) : null; },
+        // reads ANY stored copy by its exact name (for the admin's "Saved copies" tools); pieces are put back together
+        async loadCopy(name) { const [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshots WHERE k = ?', [name]); return r && r[0] ? await this.unpack(r[0]) : null; },
         async peek() { const [r] = await pool.query('SELECT saved_at FROM markaz_snapshots WHERE k = ?', [key]); return r && r[0] ? Number(r[0].saved_at) : 0; },
         async loadPrev() { const [r] = await pool.query('SELECT saved_at, bytes FROM markaz_snapshots WHERE k = ?', [key + '~prev']); return r && r[0] ? await this.unpack(r[0]) : null; },
         // Keeps one older restore point: before the current copy is replaced, a copy that is at least 10 minutes old is moved to "<key>~prev".

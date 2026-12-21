@@ -161,3 +161,4 @@ body.navbg::after{content:"";position:fixed;inset:var(--hh) 0 0 0;background:rgb
 .lvf{flex:1;min-width:150px}.lvf label{margin:6px 0 4px}.lvf input,.lvf select,.lvf textarea{width:100%;box-sizing:border-box}
 
 .bkalert{margin:0 0 12px;padding:14px 16px;border:3px solid #b00020;background:#fff0f0;color:#7a0010;border-radius:10px;font-size:1.05rem;font-weight:700;line-height:1.5}
+.copyrow{align-items:center;flex-wrap:wrap;margin:6px 0}.copyname{font-weight:700;word-break:break-all}.copysecs{max-height:320px;overflow:auto;border:1px solid #ccc;border-radius:8px;padding:6px}
