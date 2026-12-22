@@ -44,6 +44,7 @@ CREATE INDEX IF NOT EXISTS ix_pt_acc ON push_tokens(account_id);
 CREATE TABLE IF NOT EXISTS user_data(account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, rev INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, blob TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kd_sync(account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, rev INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, blob TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kd_meta(account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, share INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, removed TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL DEFAULT 0, blocked_by TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS acct_picture(account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, mime TEXT NOT NULL, data BLOB NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS bcast(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'broadcast', by TEXT NOT NULL DEFAULT '', msg_ur TEXT NOT NULL DEFAULT '', msg_en TEXT NOT NULL DEFAULT '', audience TEXT NOT NULL DEFAULT 'all', recipients INTEGER NOT NULL DEFAULT 0, dedupe TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, at_time TEXT NOT NULL, msg_ur TEXT NOT NULL DEFAULT '', msg_en TEXT NOT NULL DEFAULT '', audience TEXT NOT NULL DEFAULT 'all', enabled INTEGER NOT NULL DEFAULT 1, last_day TEXT NOT NULL DEFAULT '', by TEXT NOT NULL DEFAULT '');
 
@@ -87,6 +88,9 @@ CREATE TABLE IF NOT EXISTS trash(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT
 CREATE INDEX IF NOT EXISTS ix_trash_at ON trash(at);
 CREATE INDEX IF NOT EXISTS ix_email_at ON email_log(at); CREATE INDEX IF NOT EXISTS ix_audit_at ON audit(at); CREATE INDEX IF NOT EXISTS ix_drafts_upd ON drafts(updated_at);`);
 
+  { // member profile table: columns come from the approved field list; additive only (CREATE IF NOT EXISTS + ADD COLUMN), never touches existing tables or rows
+    const PC = require('./profile').COLS; db.exec(`CREATE TABLE IF NOT EXISTS acct_profiles(account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, ${PC.map((c) => c + " TEXT NOT NULL DEFAULT ''").join(', ')}, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
+    const have = new Set(db.prepare('PRAGMA table_info(acct_profiles)').all().map((r) => r.name)); for (const c of PC) if (!have.has(c)) db.exec(`ALTER TABLE acct_profiles ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`); db.exec('CREATE INDEX IF NOT EXISTS ix_prof_place ON acct_profiles(country, city)'); }
   { const cc = db.prepare('PRAGMA table_info(ac_courses)').all(); if (cc.length && !cc.some((c) => c.name === 'owner')) db.exec('ALTER TABLE ac_courses ADD COLUMN owner TEXT'); } // Academy: the teacher who owns a course
   { const cc = db.prepare('PRAGMA table_info(ac_courses)').all(); if (cc.length && !cc.some((c) => c.name === 'category')) db.exec("ALTER TABLE ac_courses ADD COLUMN category TEXT NOT NULL DEFAULT ''"); } // Academy: one of 8 categories (empty = none); a plain added column, no table rebuild, every row kept
   { // roles: older databases only allow owner/publisher/editor; rebuild the admins table once (backup file first), keeping every row and id
@@ -490,6 +494,20 @@ function Store(file, { keyHex, baseUrl }) {
     accountByToken(token) { if (!/^[a-f0-9]{64}$/.test(String(token || ''))) return null; const h = K.sha(token), d = q('SELECT account_id,last_seen FROM account_sessions WHERE token_hash=?').get(h); if (!d) return null;
       const a = S.accountById(d.account_id); if (!a || a.status !== 'active') return null; if (a.idle_min > 0 && d.last_seen && now() - d.last_seen > a.idle_min * 60000) { q('DELETE FROM account_sessions WHERE token_hash=?').run(h); return null; } if (!d.last_seen || now() - d.last_seen > 60000) q('UPDATE account_sessions SET last_seen=? WHERE token_hash=?').run(now(), h); return a; },
     accSetIdle: (id, min) => q('UPDATE accounts SET idle_min=? WHERE id=?').run(min, id).changes,
+    // Member profile (27 approved fields): accounts.name / phone / email + acct_profiles (one row per account) + acct_picture. Age is calculated, never stored.
+    profView(id) { const a = S.accountById(id); if (!a) return null; const row = q('SELECT * FROM acct_profiles WHERE account_id=?').get(id); const pic = q('SELECT 1 FROM acct_picture WHERE account_id=?').get(id); return require('./profile').view(a, row, !!pic); },
+    profSave(id, cl) { return tx(() => { const t = now(); if (cl.accounts.name !== undefined) q('UPDATE accounts SET name=? WHERE id=?').run(cl.accounts.name, id); if (cl.accounts.phone !== undefined) q('UPDATE accounts SET phone=? WHERE id=?').run(cl.accounts.phone, id);
+      const ks = Object.keys(cl.prof); q('INSERT OR IGNORE INTO acct_profiles(account_id,created_at,updated_at) VALUES(?,?,?)').run(id, t, t);
+      if (ks.length) q(`UPDATE acct_profiles SET ${ks.map((k) => k + '=?').join(',')}, updated_at=? WHERE account_id=?`).run(...ks.map((k) => cl.prof[k]), t, id); else q('UPDATE acct_profiles SET updated_at=? WHERE account_id=?').run(t, id); return t; }); },
+    profErase(id) { return tx(() => q('DELETE FROM acct_profiles WHERE account_id=?').run(id).changes + q('DELETE FROM acct_picture WHERE account_id=?').run(id).changes); },
+    picSet(id, mime, data) { q('INSERT INTO acct_picture(account_id,mime,data,updated_at) VALUES(?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET mime=excluded.mime,data=excluded.data,updated_at=excluded.updated_at').run(id, mime, data, now()); },
+    picGet(id) { return q('SELECT mime,data FROM acct_picture WHERE account_id=?').get(id) || null; },
+    picDel(id) { return q('DELETE FROM acct_picture WHERE account_id=?').run(id).changes; },
+    // Admin: every account with its profile; filters are exact matches (places: case-insensitive)
+    profList(f = {}) { const rows = q('SELECT id FROM accounts ORDER BY id DESC').all(); const out = []; const low = (x) => String(x || '').toLowerCase();
+      for (const r of rows) { const v = S.profView(r.id); if (!v) continue; if (f.q && !low([v.full_name, v.email, v.contact, v.whatsapp, v.city, v.country].join(' ')).includes(low(f.q))) continue;
+        let ok = true; for (const k of ['country', 'province', 'city']) if (f[k] && low(v[k]) !== low(f[k])) ok = false; for (const k of ['gender', 'marital', 'edu_qual', 'edu_current', 'employment', 'rel_level', 'quran_read', 'tajweed', 'arabic', 'madrasa', 'lang_ur', 'lang_en', 'mother_tongue']) if (f[k] && v[k] !== f[k]) ok = false;
+        if (f.skill && !v.skills.includes(f.skill)) ok = false; if (f.min && v.completion < Number(f.min)) ok = false; if (f.min_age && !(v.age != null && v.age >= Number(f.min_age))) ok = false; if (f.max_age && !(v.age != null && v.age <= Number(f.max_age))) ok = false; if (ok) out.push(v), v.id = r.id; } return out; },
     accSettingsGet: (id) => { const r = q('SELECT settings, settings_at FROM accounts WHERE id=?').get(id); if (!r || !r.settings) return { settings: null, updated_at: r ? r.settings_at : 0 }; try { return { settings: JSON.parse(r.settings), updated_at: r.settings_at }; } catch { return { settings: null, updated_at: r.settings_at }; } },
     accSettingsSet: (id, json) => { const at = now(); q('UPDATE accounts SET settings=?, settings_at=? WHERE id=?').run(json, at, id); return at; },
     accDeviceList: (id) => q('SELECT device,created_at,last_seen FROM account_sessions WHERE account_id=? ORDER BY created_at DESC').all(id),
