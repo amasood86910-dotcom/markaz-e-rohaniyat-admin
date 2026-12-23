@@ -8,7 +8,12 @@ const env = { DB_HOST: 'h', DB_PORT: '3306', DB_USER: 'u', DB_PASSWORD: 'p', DB_
 (async () => {
   const key = crypto.randomBytes(32).toString('hex'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mz-')); const d = fake();
   await t('without DB_* variables backup is off and nothing breaks', async () => { const r = await prepare(dir, {}, d); assert.equal(r.persist, null); assert.match(r.note, /OFF/); });
-  await t('missing mysql2 package is reported, not fatal', async () => { const r = await openMysql(env); assert.equal(r.enabled, false); assert.match(r.reason, /mysql2/); });
+  await t('missing mysql2 package is reported, not fatal', async () => {
+    // Make the package look absent whether or not it is installed (CI runs npm install, so it IS installed there).
+    const Module = require('module'); const load = Module._load;
+    Module._load = function (request, ...rest) { if (request === 'mysql2/promise') { const e = new Error("Cannot find module 'mysql2/promise'"); e.code = 'MODULE_NOT_FOUND'; throw e; } return load.call(this, request, ...rest); };
+    try { const r = await openMysql(env); assert.equal(r.enabled, false); assert.match(r.reason, /mysql2/); } finally { Module._load = load; }
+  });
   await t('wipe + redeploy: admin, draft and published version come back from MySQL', async () => {
     let r = await prepare(dir, env, d); assert.ok(r.persist); assert.match(r.note, /No saved copy/);
     let store = Store(path.join(dir, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); store.createAdmin('boss', 'Str0ng-Passw0rd!', 'owner');
