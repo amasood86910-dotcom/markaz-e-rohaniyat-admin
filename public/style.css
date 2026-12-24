@@ -174,3 +174,5 @@ body.navbg::after{content:"";position:fixed;inset:var(--hh) 0 0 0;background:rgb
 
 /* a11y (R4.1): comfortable touch targets on touch screens */
 @media (pointer:coarse){button,.btn,a.btn,select,input:not([type=checkbox]):not([type=radio]):not([type=hidden]),nav a,aside a{min-height:44px}}
+/* R5.3 (D-03): Audit log on a 390px phone: the When column must not be 230px wide, so Action is visible without scrolling far */
+.card table.audit td:first-child,.card table.audit th:first-child{min-width:0;white-space:nowrap}
