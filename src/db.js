@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS trash(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT
 CREATE INDEX IF NOT EXISTS ix_trash_at ON trash(at);
 CREATE INDEX IF NOT EXISTS ix_email_at ON email_log(at); CREATE INDEX IF NOT EXISTS ix_audit_at ON audit(at); CREATE INDEX IF NOT EXISTS ix_drafts_upd ON drafts(updated_at);`);
 
+  db.exec(require('./kdparent_sql')); // Kids Parent Facility tables (additive; CREATE IF NOT EXISTS)
   { // member profile table: columns come from the approved field list; additive only (CREATE IF NOT EXISTS + ADD COLUMN), never touches existing tables or rows
     const PC = require('./profile').COLS; db.exec(`CREATE TABLE IF NOT EXISTS acct_profiles(account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, ${PC.map((c) => c + " TEXT NOT NULL DEFAULT ''").join(', ')}, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)`);
     const have = new Set(db.prepare('PRAGMA table_info(acct_profiles)').all().map((r) => r.name)); for (const c of PC) if (!have.has(c)) db.exec(`ALTER TABLE acct_profiles ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`); db.exec('CREATE INDEX IF NOT EXISTS ix_prof_place ON acct_profiles(country, city)'); }
@@ -323,6 +324,7 @@ function Store(file, { keyHex, baseUrl }) {
     kdSetBlocked(accId, blocked, by) { q('INSERT INTO kd_meta(account_id,share,blocked,updated_at,blocked_by) VALUES(?,0,?,?,?) ON CONFLICT(account_id) DO UPDATE SET blocked=?,share=CASE WHEN ?=1 THEN 0 ELSE share END,updated_at=?,blocked_by=?').run(accId, blocked ? 1 : 0, Date.now(), by || '', blocked ? 1 : 0, blocked ? 1 : 0, Date.now(), by || ''); },
     kdRemoveChild(accId, childId) { const m = this.kdMeta(accId); const rem = [...new Set([...m.removed, String(childId)])].slice(-50); q('INSERT INTO kd_meta(account_id,removed,updated_at) VALUES(?,?,?) ON CONFLICT(account_id) DO UPDATE SET removed=?,updated_at=?').run(accId, JSON.stringify(rem), Date.now(), JSON.stringify(rem), Date.now()); const g = this.kdGet(accId); if (g && g.code) { const code = kdStrip(g.code, rem); if (code && code !== g.code) q('UPDATE kd_sync SET rev=rev+1,updated_at=?,blob=? WHERE account_id=?').run(Date.now(), K.enc(code, keyHex), accId); } return rem; },
     kdShared() { return q('SELECT m.account_id AS id, a.name AS name, a.email AS email, s.updated_at AS synced, m.blocked AS blocked FROM kd_meta m JOIN accounts a ON a.id=m.account_id LEFT JOIN kd_sync s ON s.account_id=m.account_id WHERE m.share=1 OR m.blocked=1 ORDER BY s.updated_at DESC').all(); },
+    kp: null, // Parent Facility (src/kdparent.js), attached below
     kdSummary(accId) { const g = this.kdGet(accId); if (!g || !g.code) return []; const m = this.kdMeta(accId); return kdSum(g.code).filter((c) => !m.removed.includes(c.id)); },
     // ---------- broadcasts (to every active app account), live-start notices and daily reminders ----------
     accIds(aud) { return q(aud === 'premium' ? "SELECT id FROM accounts WHERE status='active' AND member_id IS NOT NULL" : "SELECT id FROM accounts WHERE status='active'").all().map((x) => x.id); },
@@ -552,6 +554,7 @@ function Store(file, { keyHex, baseUrl }) {
     close() { db.close(); },
   };
   S.verifyEnsure();
+  S.kp = require('./kdparent').attach(S, { q, tx });
   return S;
 }
 module.exports = { Store };

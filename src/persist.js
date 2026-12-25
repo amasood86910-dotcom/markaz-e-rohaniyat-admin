@@ -55,6 +55,11 @@ async function openMysql(env = process.env, driver) {
         // The encryption key of the stored 2-step secrets is kept next to the data copy so a restore can never produce unreadable secrets. Never overwritten.
         async loadKey() { await pool.query('CREATE TABLE IF NOT EXISTS markaz_keys (k VARCHAR(32) NOT NULL PRIMARY KEY, kv VARCHAR(128) NOT NULL)'); const [r] = await pool.query('SELECT kv FROM markaz_keys WHERE k = ?', [key]); return r && r[0] ? String(r[0].kv) : null; },
         async saveKey(hex) { await pool.query('CREATE TABLE IF NOT EXISTS markaz_keys (k VARCHAR(32) NOT NULL PRIMARY KEY, kv VARCHAR(128) NOT NULL)'); await pool.execute('INSERT IGNORE INTO markaz_keys (k, kv) VALUES (?, ?)', [key, hex]); },
+        // Kids Parent Facility: per-parent key-wrapping keys and the erasure ledger live in their OWN tables. They are never part of markaz_snapshots, a .mkbk backup or any export.
+        async kdLoad() { await pool.query('CREATE TABLE IF NOT EXISTS markaz_kd_keyring (app VARCHAR(32) NOT NULL, acc BIGINT NOT NULL, v TEXT NOT NULL, PRIMARY KEY (app, acc))'); await pool.query('CREATE TABLE IF NOT EXISTS markaz_kd_ledger (app VARCHAR(32) NOT NULL, acc BIGINT NOT NULL, at_ms BIGINT NOT NULL, PRIMARY KEY (app, acc))'); const [a] = await pool.query('SELECT acc, v FROM markaz_kd_keyring WHERE app = ?', [key]); const [b] = await pool.query('SELECT acc, at_ms FROM markaz_kd_ledger WHERE app = ?', [key]); return { ring: (a || []).map((r) => [Number(r.acc), String(r.v)]), ledger: (b || []).map((r) => [Number(r.acc), Number(r.at_ms)]) }; },
+        async kdPut(acc, v) { await pool.execute('REPLACE INTO markaz_kd_keyring (app, acc, v) VALUES (?, ?, ?)', [key, acc, v]); },
+        async kdDel(acc) { await pool.execute('DELETE FROM markaz_kd_keyring WHERE app = ? AND acc = ?', [key, acc]); },
+        async kdLedgerAdd(acc, at) { await pool.execute('INSERT IGNORE INTO markaz_kd_ledger (app, acc, at_ms) VALUES (?, ?, ?)', [key, acc, at]); },
         async close() { try { await pool.end(); } catch {} },
       };
     } catch (e) { lastErr = e; try { pool && await pool.end(); } catch {} }

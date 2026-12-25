@@ -16,6 +16,7 @@ let key; try { key = await require('./src/keystore').resolveKey({ dataDir: DATA,
 const baseUrl = process.env.PUBLIC_URL || '';
 const store = Store(path.join(DATA, 'markaz.db'), { keyHex: key, baseUrl });
 try { const seed = JSON.parse(fs.readFileSync(path.join(__dirname, 'seed', 'content.json'), 'utf8')); if (store.seedIfEmpty(seed)) { store.audit('system', 'seed', 'initial draft imported from seed/content.json', 'local'); console.log('First run: draft filled from seed/content.json (not published yet).'); } } catch (e) { console.error('Seed skipped:', e.message); }
+try { const kr = await require('./src/kdkeys').create({ persist: prep.persist, dataDir: DATA, keyHex: key }); store.kp.useRing(kr); const n = store.kp.reapply(); console.log('Kids Parent Facility keyring: ' + kr.kind + (n ? '; erasure ledger re-applied to ' + n + ' account(s)' : '')); } catch (e) { console.error('Kids Parent Facility keyring could not start (feature stays unavailable):', e.message); }
 const insecure = process.env.ALLOW_INSECURE_HTTP === '1'; // local testing only
 const backup = { enabled: !!prep.persist, info: { savedAt: 0, bytes: 0, error: '' }, now: async () => {} };
 const files = await require('./src/files').open({ mysql: prep.persist, dir: path.join(DATA, 'files'), appKey: prep.persist ? prep.persist.key : 'local' });

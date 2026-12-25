@@ -17,12 +17,12 @@ const env = { DB_HOST: 'h', DB_PORT: '3306', DB_USER: 'u', DB_PASSWORD: 'p', DB_
   await t('wipe + redeploy: admin, draft and published version come back from MySQL', async () => {
     let r = await prepare(dir, env, d); assert.ok(r.persist); assert.match(r.note, /No saved copy/);
     let store = Store(path.join(dir, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); store.createAdmin('boss', 'Str0ng-Passw0rd!', 'owner');
-    store.putSection('daily_message', { ur: 'پیغام', en: 'msg' }, 'boss'); store.putSection('murshid', { bio: { ur: 'سوانح', en: 'bio' } }, 'boss'); store.publish('boss', 'v1');
+    store.putSection('khanqah', { ur: 'پیغام', en: 'msg' }, 'boss'); store.putSection('murshid', { bio: { ur: 'سوانح', en: 'bio' } }, 'boss'); store.publish('boss', 'v1');
     const s = startSnapshots(store, r.persist, dir, { every: 1e9 }); await s.now(); s.stop(); assert.ok(s.info.savedAt > 0 && s.info.bytes > 1000 && s.info.error === ''); assert.equal(Object.keys(d.st.rows).length, 1); assert.ok(Object.values(d.st.rows)[0].bytes.length > 1000);
     store.close(); for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f), { force: true }); // the host wipes the folder
     r = await prepare(dir, env, d); assert.match(r.note, /restored/);
     store = Store(path.join(dir, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' });
-    assert.equal(store.adminCount(), 1); assert.equal(store.getDraft().murshid.bio.en, 'bio'); assert.equal(store.getDraft().daily_message.en, 'msg'); assert.ok(store.status().published); store.close();
+    assert.equal(store.adminCount(), 1); assert.equal(store.getDraft().murshid.bio.en, 'bio'); assert.equal(store.getDraft().khanqah.en, 'msg'); assert.ok(store.status().published); store.close();
   });
   await t('an existing local database is never overwritten by the copy', async () => { const r = await prepare(dir, env, d); assert.doesNotMatch(r.note, /restored/); });
   await t('preview and live (different PUBLIC_URL) keep separate copies in one database', async () => {
@@ -38,22 +38,22 @@ const env = { DB_HOST: 'h', DB_PORT: '3306', DB_USER: 'u', DB_PASSWORD: 'p', DB_
     p = await openMysql(env, mk(() => false)); assert.equal(p.enabled, false); assert.match(p.reason, /PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED/); });
   await t('unreadable MySQL copy disables backup instead of silently starting empty', async () => { const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'mz-')); const bad = { createPool: () => ({ async query(sql) { if (/CREATE/.test(sql)) return [[]]; throw Object.assign(new Error('x'), { code: 'ECONNRESET' }); }, async getConnection() { return { release() {} }; }, async end() {} }) }; const r = await prepare(dir2, env, bad); assert.equal(r.persist, null); assert.ok(r.failed); });
   // ---- the "published app restart wiped my changes" family: two running copies sharing one MySQL backup, stale disks ----
-  const mkdb = (dd, name, val) => { const st = Store(path.join(dd, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); st.createAdmin('boss', 'Str0ng-Passw0rd!', 'owner'); st.putSection('daily_message', { ur: val, en: val }, 'boss'); return st; };
-  const dm = (dd) => { const st = Store(path.join(dd, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); const v = st.getDraft().daily_message.en; st.close(); return v; };
+  const mkdb = (dd, name, val) => { const st = Store(path.join(dd, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); st.createAdmin('boss', 'Str0ng-Passw0rd!', 'owner'); st.putSection('khanqah', { ur: val, en: val }, 'boss'); return st; };
+  const dm = (dd) => { const st = Store(path.join(dd, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); const v = st.getDraft().khanqah.en; st.close(); return v; };
   await t('stale copy cannot overwrite newer data: app B (older disk) is refused when app A saved after it', async () => {
     const d1 = fake(), e = { ...env, PUBLIC_URL: 'https://same.example' }, dA = fs.mkdtempSync(path.join(os.tmpdir(), 'mzA-')), dB = fs.mkdtempSync(path.join(os.tmpdir(), 'mzB-'));
     let a = await prepare(dA, e, d1); const sa = mkdb(dA, 'a', 'V1'); let sn = startSnapshots(sa, a.persist, dA, { every: 1e9, synced: a.synced, log() {} }); await sn.now(); // A saved V1
     let b = await prepare(dB, e, d1); assert.match(b.note, /restored/); const sb = Store(path.join(dB, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); // B starts from V1
     const snB = startSnapshots(sb, b.persist, dB, { every: 1e9, synced: b.synced, log() {} });
-    sa.putSection('daily_message', { ur: 'V2', en: 'V2' }, 'boss'); await sn.now(); assert.equal(sn.info.error, ''); // A saves V2 (newer)
-    sb.putSection('daily_message', { ur: 'STALE', en: 'STALE' }, 'boss'); await snB.now(); // B tries to save its own stale state
+    sa.putSection('khanqah', { ur: 'V2', en: 'V2' }, 'boss'); await sn.now(); assert.equal(sn.info.error, ''); // A saves V2 (newer)
+    sb.putSection('khanqah', { ur: 'STALE', en: 'STALE' }, 'boss'); await snB.now(); // B tries to save its own stale state
     assert.equal(snB.info.conflict, true); assert.match(snB.info.error, /NOT SAVED/);
     const left = await b.persist.load(); const chk = fs.mkdtempSync(path.join(os.tmpdir(), 'mzC-')); fs.writeFileSync(path.join(chk, 'markaz.db'), left.bytes); assert.equal(dm(chk), 'V2', 'the backup still holds A\'s V2'); sa.close(); sb.close(); });
   await t('restart of an app with an OLDER disk loads the newer MySQL copy and keeps the old file aside', async () => {
     const d1 = fake(), e = { ...env, PUBLIC_URL: 'https://same2.example' }, dA = fs.mkdtempSync(path.join(os.tmpdir(), 'mzA-')), dB = fs.mkdtempSync(path.join(os.tmpdir(), 'mzB-'));
     let a = await prepare(dA, e, d1); const sa = mkdb(dA, 'a', 'V1'); const sn = startSnapshots(sa, a.persist, dA, { every: 1e9, synced: a.synced, log() {} }); await sn.now();
     const b = await prepare(dB, e, d1); const sb = Store(path.join(dB, 'markaz.db'), { keyHex: key, baseUrl: 'https://x' }); sb.close(); // B = V1 disk
-    await new Promise((r) => setTimeout(r, 15)); sa.putSection('daily_message', { ur: 'V2', en: 'V2' }, 'boss'); await sn.now(); sa.close();
+    await new Promise((r) => setTimeout(r, 15)); sa.putSection('khanqah', { ur: 'V2', en: 'V2' }, 'boss'); await sn.now(); sa.close();
     const b2 = await prepare(dB, e, d1); assert.match(b2.note, /newer than this server/); assert.match(b2.note, /before-restore/); assert.equal(dm(dB), 'V2');
     assert.ok(fs.readdirSync(dB).some((f) => /before-restore.*\.bak$/.test(f))); });
   await t('upgrade case: disk with no sync record that is NEWER than the MySQL copy is kept (not replaced)', async () => {
@@ -72,7 +72,7 @@ const env = { DB_HOST: 'h', DB_PORT: '3306', DB_USER: 'u', DB_PASSWORD: 'p', DB_
     const a = await prepare(dA, e, d1); const sa = mkdb(dA, 'a', 'GOOD'); const sn = startSnapshots(sa, a.persist, dA, { every: 1e9, synced: a.synced, log() {} }); await sn.now();
     d1.st.rows[a.persist.key].at = Date.now() - 1800000; /* the GOOD copy is now 30 min old */ sn.info.savedAt = 0; await (async () => { /* pretend same process: refresh what it believes */ })();
     const sync = JSON.parse(fs.readFileSync(path.join(dA, 'markaz.sync'), 'utf8')); sync.savedAt = d1.st.rows[a.persist.key].at; fs.writeFileSync(path.join(dA, 'markaz.sync'), JSON.stringify(sync));
-    const sn2 = startSnapshots(sa, a.persist, dA, { every: 1e9, synced: sync.savedAt, log() {} }); sa.putSection('daily_message', { ur: 'BAD', en: 'BAD' }, 'boss'); await sn2.now(); assert.equal(sn2.info.error, ''); sa.close();
+    const sn2 = startSnapshots(sa, a.persist, dA, { every: 1e9, synced: sync.savedAt, log() {} }); sa.putSection('khanqah', { ur: 'BAD', en: 'BAD' }, 'boss'); await sn2.now(); assert.equal(sn2.info.error, ''); sa.close();
     assert.ok(d1.st.rows[a.persist.key + '~prev'], 'previous copy kept');
     const r = await prepare(dB, { ...e, SNAPSHOT_RESTORE: 'prev' }, d1); assert.match(r.note, /OLDER restore point/); assert.equal(dm(dB), 'GOOD'); });
   await t('a damaged database copy is never uploaded: valid copy passes, truncated / garbage / missing-table copies are refused', async () => {
@@ -82,7 +82,7 @@ const env = { DB_HOST: 'h', DB_PORT: '3306', DB_USER: 'u', DB_PASSWORD: 'p', DB_
     const { DatabaseSync } = require('node:sqlite'); const x = new DatabaseSync(f.replace('a.db', 'b.db')); x.exec('CREATE TABLE junk(a)'); x.close(); assert.match(verifySnapshot(f.replace('a.db', 'b.db')), /table missing/); assert.notEqual(verifySnapshot(path.join(dd, 'nope.db')), ''); });
   await t('snapshot saver: a copy that fails its check leaves the existing MySQL backup untouched', async () => {
     const d1 = fake(), e = { ...env, PUBLIC_URL: 'https://same6.example' }, dA = fs.mkdtempSync(path.join(os.tmpdir(), 'mzA-')); const a = await prepare(dA, e, d1); const sa = mkdb(dA, 'a', 'GOODCOPY'); const sn = startSnapshots(sa, a.persist, dA, { every: 1e9, synced: a.synced, log() {} }); await sn.now(); assert.equal(sn.info.error, ''); const goodLen = d1.st.rows[a.persist.key].bytes.length;
-    const real = sa.db.exec.bind(sa.db); const fakeStore = { db: { prepare: (q) => sa.db.prepare(q), exec: (q) => { if (/VACUUM INTO/.test(q)) fs.writeFileSync(path.join(dA, 'snapshot.tmp'), crypto.randomBytes(3000)); else real(q); } } }; sa.putSection('daily_message', { ur: 'x', en: 'x' }, 'boss');
+    const real = sa.db.exec.bind(sa.db); const fakeStore = { db: { prepare: (q) => sa.db.prepare(q), exec: (q) => { if (/VACUUM INTO/.test(q)) fs.writeFileSync(path.join(dA, 'snapshot.tmp'), crypto.randomBytes(3000)); else real(q); } } }; sa.putSection('khanqah', { ur: 'x', en: 'x' }, 'boss');
     const sn2 = startSnapshots(fakeStore, a.persist, dA, { every: 1e9, synced: sn.info.savedAt, log() {} }); sn2.info.error = ''; await sn2.now(); assert.match(sn2.info.error, /failed its own check/); assert.equal(d1.st.rows[a.persist.key].bytes.length, goodLen); sa.close(); });
   await t('a database copy bigger than the MySQL packet limit is saved in pieces and restored byte-for-byte', async () => {
     const dB = fake(); dB.st.max = 4 * 1048576; const e = { ...env, PUBLIC_URL: 'https://big.example' }; const p = await openMysql(e, dB); const big = crypto.randomBytes(7 * 1048576 + 123);

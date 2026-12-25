@@ -39,7 +39,7 @@ function need(level, method, pathname) {
   if (/^\/api\/ifta/.test(pathname)) return 'ifta';
   if (/^\/api\/aichat/.test(pathname)) return 'aichat';
   if (/^\/api\/accounts\/(profiles|[^/]+\/(profile|picture))/.test(pathname)) return 'profiles'; // members' profile details: Super Admin only by default
-  if (/^\/api\/kids\/accounts/.test(pathname)) return 'kidsreview'; // children's progress shared by parents: Super Admin only by default
+  if (/^\/api\/kids\/(accounts|shared)/.test(pathname)) return 'kidsreview'; // children's progress shared by parents: Super Admin only by default
   if (/^\/api\/payments/.test(pathname)) return 'premium'; // money: approving or rejecting a payment and seeing receipts
   if (/^\/api\/appt/.test(pathname)) return 'appt';
   if (/^\/api\/events/.test(pathname)) return 'events';

@@ -1,12 +1,12 @@
 'use strict';
 // روزانہ پیغامات · Daily messages: ONE page for the home-page messages (list, search, publish/hide, bulk import).
-// Stored in `daily_messages` (the app shows one at random). The old single `daily_message` is only a fallback when the list is empty.
+// Stored in `daily_messages` (the app shows one at random). (The old single `daily_message` section was removed in R5.3.)
 const DM_norm = (s) => String(s || '').normalize('NFKC').replace(/[ً-ْٰـ]/g, '').replace(/[يیې]/g, 'ی').replace(/[كک]/g, 'ک').replace(/[ةۃہە]/g, 'ہ').replace(/[أإآ]/g, 'ا').replace(/\s+/g, ' ').trim().toLowerCase();
 const DM_title = (m) => (m.ur || m.en || '(empty)').replace(/\s+/g, ' ').slice(0, 70);
 
 async function dmPage(tab) {
   await loadDraft();
-  const holder = { v: JSON.parse(JSON.stringify(draft.daily_messages || [])) }, old = draft.daily_message || {};
+  const holder = { v: JSON.parse(JSON.stringify(draft.daily_messages || [])) };
   let dirty = false, open = -1, view = tab === 'import' ? 'import' : 'list';
   const st = h('span', { class: 'mu' }, 'Saved'), body = h('div', null), tabs = h('div', { class: 'row', style: 'margin-bottom:10px' }), histBox = h('div', null);
   const mark = () => { dirty = true; st.textContent = 'Unsaved changes'; st.className = 'dirty'; window.__pend = async () => { await save(true); }; window.onbeforeunload = () => 'Unsaved changes'; };
@@ -28,8 +28,7 @@ async function dmPage(tab) {
         h('div', { class: 'row' }, h('button', { class: 'sm sec2', onclick: () => move(i, -1) }, '↑'), h('button', { class: 'sm sec2', onclick: () => move(i, 1) }, '↓'), h('button', { class: 'sm', onclick: () => { open = open === i ? -1 : i; draw(); } }, open === i ? 'Close' : 'Edit'),
           h('button', { class: 'sm danger', onclick: () => { if (!confirm('Delete this message from the draft?\n\n' + DM_title(m) + '\n\n(The earlier list stays in History, and nothing reaches the app until you publish.)')) return; holder.v.splice(i, 1); open = -1; mark(); draw(); } }, 'Delete')))), open === i ? editor(i) : null)) : [h('p', { class: 'mu' }, 'No messages match.')])); };
     const bulk = (on) => { const v = vis(); if (!v.length) return; if (!confirm(`${on ? 'Publish' : 'Hide'} the ${v.length} message(s) currently shown?\n\n${on ? 'Only publish messages whose text and source an aalim has checked.' : ''}`)) return; v.forEach(({ m }) => { if (on) delete m.on; else m.on = false; }); mark(); draw(); };
-    const note = (old.ur || old.en) ? h('div', { class: 'card', style: 'background:#faf9f4' }, h('b', null, 'Old single message'), h('p', { class: 'mu' }, 'This older one-message card is only shown in the app when the list below is empty. It is kept as it is (nothing was deleted). You can copy it into the list as a normal message.'), h('div', { dir: 'rtl', style: 'text-align:right;white-space:pre-wrap' }, old.ur || ''), h('div', { style: 'white-space:pre-wrap' }, old.en || ''), h('button', { class: 'sm', onclick: () => { holder.v.push({ ur: old.ur || '', en: old.en || '', source_ur: '', source_en: '' }); open = holder.v.length - 1; mark(); draw(); } }, 'Copy it into the list')) : null;
-    body.replaceChildren(...[note, h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('span', { class: 'mu' }, 'The home page shows ONE message at random from the published ones, a new one each time the app opens or the card is refreshed. Add only verified messages, with their source.'), h('button', { onclick: () => { holder.v.push({ ur: '', en: '', source_ur: '', source_en: '' }); open = holder.v.length - 1; q.text = ''; q.st = ''; mark(); draw(); } }, '+ Add message')),
+    body.replaceChildren(...[h('div', { class: 'card' }, h('div', { class: 'row sp' }, h('span', { class: 'mu' }, 'The home page shows ONE message at random from the published ones, a new one each time the app opens or the card is refreshed. Add only verified messages, with their source.'), h('button', { onclick: () => { holder.v.push({ ur: '', en: '', source_ur: '', source_en: '' }); open = holder.v.length - 1; q.text = ''; q.st = ''; mark(); draw(); } }, '+ Add message')),
       h('div', { class: 'row', style: 'margin:8px 0' }, search, ss, h('button', { class: 'sm sec2', onclick: () => bulk(true) }, 'Publish shown'), h('button', { class: 'sm sec2', onclick: () => bulk(false) }, 'Hide shown')), count, list)].filter(Boolean)); fill(); };
   const imp = { recs: null, file: '', filter: 'all', info: null, result: null };
   const b64 = (buf) => { let s = ''; const a = new Uint8Array(buf); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); };
