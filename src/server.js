@@ -411,6 +411,13 @@ function createServer(store, opts = {}) {
   R('POST', '/api/app/kidsrec', null, async (c) => { const a = needAcc(c); slow(c, 'KPW' + a.id, 300, 3600000); const b = await readJson(c.req, 9000); A(c, 200, { record: KPE(() => store.kp.addRecord(a.id, String(b.child || ''), b)) }); });
   R('PUT', '/api/app/kidsrec/:id', null, async (c) => { const a = needAcc(c); slow(c, 'KPW' + a.id, 300, 3600000); const b = await readJson(c.req, 9000); A(c, 200, { record: KPE(() => store.kp.editRecord(a.id, c.p.id, b)) }); });
   R('DELETE', '/api/app/kidsrec/:id', null, (c) => { const a = needAcc(c); slow(c, 'KPW' + a.id, 300, 3600000); KPE(() => store.kp.deleteRecord(a.id, c.p.id)); A(c, 200, { ok: true }); });
+  // v3 (owner-approved 27 Dec 2026): full child profile + photo / report cards / documents. Same rules as the rest of Parent Facility: needAcc only, no Premium check, parent-only.
+  R('GET', '/api/app/kidsdetail/:uid', null, (c) => { const a = needAcc(c); slow(c, 'KP' + a.id, 600, 3600000); A(c, 200, { detail: KPE(() => store.kp.detail(a.id, c.p.uid)) }); });
+  R('PUT', '/api/app/kidsdetail/:uid', null, async (c) => { const a = needAcc(c); slow(c, 'KPW' + a.id, 300, 3600000); const b = await readJson(c.req, 12000); A(c, 200, { detail: KPE(() => store.kp.setDetail(a.id, c.p.uid, b)) }); });
+  R('GET', '/api/app/kidsfiles/:uid', null, (c) => { const a = needAcc(c); slow(c, 'KP' + a.id, 600, 3600000); A(c, 200, { files: KPE(() => store.kp.files(a.id, c.p.uid)) }); });
+  R('POST', '/api/app/kidsfile/:uid', null, async (c) => { const a = needAcc(c); slow(c, 'KPF' + a.id, 60, 3600000); const b = await readJson(c.req, 1.6e6); A(c, 200, { file: KPE(() => store.kp.addFile(a.id, c.p.uid, b)) }); });
+  R('GET', '/api/app/kidsfile/:id', null, (c) => { const a = needAcc(c); slow(c, 'KPF' + a.id, 300, 3600000); const f = KPE(() => store.kp.getFile(a.id, c.p.id)); const { data, ...meta } = f; A(c, 200, { file: { ...meta, data_base64: data.toString('base64') } }); });
+  R('DELETE', '/api/app/kidsfile/:id', null, (c) => { const a = needAcc(c); slow(c, 'KPW' + a.id, 300, 3600000); KPE(() => store.kp.deleteFile(a.id, c.p.id)); A(c, 200, { ok: true }); });
   R('GET', '/api/app/kidsexport', null, (c) => { const a = needAcc(c); slow(c, 'KPX' + a.id, 5, 3600000); const o = KPE(() => store.kp.exportAll(a.id)); store.audit('app', 'kids.parent.export', mask(a.email), c.ip); A(c, 200, o); });
   R('POST', '/api/app/kidsdeleteall', null, async (c) => { const a = needAcc(c); const b = await readJson(c.req, 1000); failCheck('KDA' + a.id, 5);
     if (!K.verifyPassword(String(b.password || '').slice(0, 100), a.pass)) { failAdd('KDA' + a.id); throw new HttpErr(403, 'Password is wrong / پاس ورڈ غلط ہے'); }

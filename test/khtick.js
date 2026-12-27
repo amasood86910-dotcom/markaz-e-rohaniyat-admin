@@ -41,8 +41,9 @@ let pass = 0, fail = 0; const t = async (name, fn) => { try { await fn(); pass++
   const S2 = { nasab_people: { id: 'p1', name_ur: 'الف', refs: 'ماخذ', on: true }, hajj_steps: { id: 's1', kind: 'hajj', title_ur: 'ا', refs: 'م', on: true }, hajj_duas: { id: 'd1', kind: 'talbiya', title_ur: 'ا', ar: 'لبيك', src: 'م', on: true }, hajj_faq: { id: 'f1', kind: 'general', title_ur: 'س', a_ur: 'ج', src: 'م', on: true }, sl_orders: { id: 'o1', kind: 'silsila', name_ur: 'ا', refs: 'م', on: true }, sl_people: { id: 'q1', kind: 'elder', silsila: 'qadriya', name_ur: 'ا', refs: 'م', on: true }, sl_books: { id: 'b1', kind: 'book', silsila: 'qadriya', title_ur: 'ا', ref: 'م', on: true }, sp_pages: { id: 'g1', kind: 'janaza', title_ur: 'ا', refs: 'م', on: true }, kd_items: { id: 'k1', kind: 'story', title_ur: 'ا', refs: 'م', on: true }, kd_quiz: { id: 'z1', kind: 'quiz', q_ur: 'س', o1_ur: '1', o2_ur: '2', correct: 1, refs: 'م', on: true } };
   for (const [sc, x] of Object.entries(S2)) {
     const fld = C.TICK_FIELD[sc];
-    await t(sc + ': tick + source reaches the app; source only (no tick) stays out; tick without source cannot be saved', async () => {
-      assert.throws(() => store.putSection(sc, [{ ...x, [fld]: '', verified: true }], 'boss', { force: true }), /source/i);
+    await t(sc + ': tick + source reaches the app; source only (no tick) stays out; tick without source cannot be saved (Kids content: it is saved, but as unverified)', async () => {
+      if (['kd_items', 'kd_quiz'].includes(sc)) { const r = store.putSection(sc, [{ ...x, [fld]: '', verified: true }], 'boss', { force: true }); assert.equal(r[0].verified, false, sc + ': R5.5 Kids content: a missing reference never blocks the save; the item is stored as unverified and stays out of the app'); assert.equal((app()[sc] || []).length, 0); }
+      else assert.throws(() => store.putSection(sc, [{ ...x, [fld]: '', verified: true }], 'boss', { force: true }), /source/i);
       store.putSection(sc, [{ ...x, verified: true }, { ...x, id: x.id + 'x', verified: false }], 'boss', { force: true });
       const out = app()[sc] || []; assert.equal(out.length, 1, sc + ' visible count'); assert.equal(out[0].id, x.id); });
   }

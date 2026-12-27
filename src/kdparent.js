@@ -2,8 +2,8 @@
 // Kids Parent Facility (free, optional, attached to the existing app account). Independent of Premium: nothing here reads or writes membership / payment / Premium data.
 // Layers: General Account (accounts) -> Parent Facility (kd_parent, after consent) -> Premium (separate, untouched).
 const crypto = require('node:crypto');
-const KINDS_R1 = ['school', 'madrasa', 'hifz', 'exam'];
-const CONSENT_VERSION = 1;
+const KINDS_R1 = ['school', 'madrasa', 'hifz', 'exam', 'certificate', 'achievement']; // school / madrasa / hifz / exam + certificate + achievement (all already allowed by the kd_record CHECK)
+const CONSENT_VERSION = 2; // v2 (27 Dec 2026): wording now covers the full profile, photo and uploaded documents
 const MAX_CHILDREN = 10, MAX_RECORDS = 3000, MAX_PAYLOAD = 4096;
 const E = (status, msg) => Object.assign(new Error(msg), { status });
 const encB = (key, plain, aad) => { const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', key, iv); c.setAAD(Buffer.from(aad)); const ct = Buffer.concat([c.update(plain), c.final()]); return `e2$${iv.toString('base64')}$${c.getAuthTag().toString('base64')}$${ct.toString('base64')}`; };
@@ -14,11 +14,19 @@ const str = (v, max, name, req) => { const s = v == null ? '' : String(v).replac
 const num = (v, name) => { if (v === '' || v == null) return ''; const n = Number(v); if (!Number.isFinite(n) || n < 0 || n > 1e6) throw E(400, name + ' must be a number / ' + name + ' عدد ہونا چاہیے'); return n; };
 const oneOf = (v, list, name) => { const s = String(v == null ? '' : v); if (!list.includes(s)) throw E(400, name + ' is not valid / ' + name + ' درست نہیں'); return s; };
 const SPEC = {
-  school: (o) => ({ school_name: str(o.school_name, 100, 'School name', 1), class_or_grade: str(o.class_or_grade, 50, 'Class'), term_or_year: str(o.term_or_year, 30, 'Term'), note: str(o.note, 500, 'Note') }),
-  madrasa: (o) => ({ madrasa_name: str(o.madrasa_name, 100, 'Madrasa name', 1), teacher: str(o.teacher, 80, 'Teacher'), level_or_book: str(o.level_or_book, 80, 'Level'), note: str(o.note, 500, 'Note') }),
-  hifz: (o) => ({ surah_or_para: str(o.surah_or_para, 80, 'Surah / Para', 1), from: str(o.from, 30, 'From'), to: str(o.to, 30, 'To'), kind: oneOf(o.kind || 'new', ['new', 'revision'], 'Kind'), status: oneOf(o.status || 'in_progress', ['in_progress', 'completed'], 'Status'), teacher_remark: str(o.teacher_remark, 300, 'Teacher remark') }),
-  exam: (o) => ({ exam_name: str(o.exam_name, 100, 'Exam name', 1), subject: str(o.subject, 80, 'Subject'), marks: num(o.marks, 'Marks'), total: num(o.total, 'Total'), grade: str(o.grade, 20, 'Grade'), note: str(o.note, 300, 'Note') }),
+  school: (o) => ({ school_name: str(o.school_name, 100, 'School name', 1), class_or_grade: str(o.class_or_grade, 50, 'Class'), section: str(o.section, 20, 'Section'), roll_no: str(o.roll_no, 20, 'Roll no'), class_teacher: str(o.class_teacher, 80, 'Class teacher'), term_or_year: str(o.term_or_year, 30, 'Term'), attendance_pct: num(o.attendance_pct, 'Attendance'), position: str(o.position, 20, 'Position'), result: oneOf(o.result || '', ['', 'pass', 'fail', 'promoted', 'pending'], 'Result'), fee_note: str(o.fee_note, 200, 'Fee note'), note: str(o.note, 800, 'Note') }),
+  madrasa: (o) => ({ madrasa_name: str(o.madrasa_name, 100, 'Madrasa name', 1), teacher: str(o.teacher, 80, 'Teacher'), class_or_grade: str(o.class_or_grade, 50, 'Class'), level_or_book: str(o.level_or_book, 80, 'Level'), timing: str(o.timing, 60, 'Timing'), attendance_pct: num(o.attendance_pct, 'Attendance'), tajweed_level: str(o.tajweed_level, 60, 'Tajweed level'), behaviour: str(o.behaviour, 200, 'Behaviour'), note: str(o.note, 800, 'Note') }),
+  hifz: (o) => ({ surah_or_para: str(o.surah_or_para, 80, 'Surah / Para', 1), from: str(o.from, 30, 'From'), to: str(o.to, 30, 'To'), kind: oneOf(o.kind || 'new', ['new', 'revision', 'sabqi', 'manzil'], 'Kind'), status: oneOf(o.status || 'in_progress', ['in_progress', 'completed'], 'Status'), lines_or_pages: num(o.lines_or_pages, 'Lines / pages'), mistakes: num(o.mistakes, 'Mistakes'), grade: str(o.grade, 20, 'Grade'), teacher: str(o.teacher, 80, 'Teacher'), teacher_remark: str(o.teacher_remark, 400, 'Teacher remark') }),
+  exam: (o) => ({ exam_name: str(o.exam_name, 100, 'Exam name', 1), exam_type: oneOf(o.exam_type || '', ['', 'monthly', 'term', 'annual', 'test', 'other'], 'Exam type'), institute: str(o.institute, 100, 'School / Madrasa'), subject: str(o.subject, 80, 'Subject'), marks: num(o.marks, 'Marks'), total: num(o.total, 'Total'), grade: str(o.grade, 20, 'Grade'), position: str(o.position, 20, 'Position'), remark: str(o.remark, 300, 'Remark'), note: str(o.note, 500, 'Note') }),
+  certificate: (o) => ({ title: str(o.title, 120, 'Title', 1), issued_by: str(o.issued_by, 100, 'Issued by'), note: str(o.note, 500, 'Note') }),
+  achievement: (o) => ({ title: str(o.title, 120, 'Title', 1), field: oneOf(o.field || 'other', ['quran', 'study', 'sports', 'art', 'character', 'other'], 'Field'), level: str(o.level, 60, 'Level'), note: str(o.note, 500, 'Note') }),
 };
+// Full child profile (kept in its own encrypted record, one per child; additive table kd_child_detail)
+const BLOOD = ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+const DETAIL = (o) => { o = o || {}; const bd = o.birth_date == null ? '' : String(o.birth_date); if (bd && !okDate(bd)) throw E(400, 'Date of birth must be YYYY-MM-DD / تاریخ پیدائش درست نہیں');
+  return { gender: oneOf(o.gender || '', ['', 'male', 'female'], 'Gender'), birth_date: bd, blood_group: oneOf(o.blood_group || '', BLOOD, 'Blood group'), class_now: str(o.class_now, 50, 'Class'), school_name: str(o.school_name, 100, 'School'), madrasa_name: str(o.madrasa_name, 100, 'Madrasa'), father_name: str(o.father_name, 80, 'Father name'), mother_name: str(o.mother_name, 80, 'Mother name'), guardian_phone: str(o.guardian_phone, 30, 'Guardian phone'), address: str(o.address, 300, 'Address'), allergies: str(o.allergies, 300, 'Allergies'), medical_note: str(o.medical_note, 500, 'Medical note'), special_note: str(o.special_note, 500, 'Special needs note'), notes: str(o.notes, 1000, 'Notes') }; };
+const FILE_CAP = { photo: 307200, report: 1048576, document: 1048576 }, PARENT_BYTES = 20971520;
+const MAGIC = { 'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff, 'image/png': (b) => b.length > 8 && b.readUInt32BE(0) === 0x89504e47 && b.readUInt32BE(4) === 0x0d0a1a0a, 'application/pdf': (b) => b.subarray(0, 5).toString('latin1') === '%PDF-' };
 const okDate = (s) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s))) return false; const d = new Date(s + 'T00:00:00Z'); return !isNaN(d) && d.toISOString().slice(0, 10) === s && +s.slice(0, 4) >= 1990 && +s.slice(0, 4) <= 2100; };
 const mask = (e) => { e = String(e || ''); const [u, d = ''] = e.split('@'); return (u.slice(0, 1) || '?') + '***@' + (d.slice(0, 1) || '?') + '***' + (d.includes('.') ? d.slice(d.lastIndexOf('.')) : ''); };
 
@@ -31,8 +39,12 @@ function attach(S, { q, tx }) {
   const outChild = (dek, acc, c) => ({ uid: c.uid, nickname: nameOf(dek, acc, c.uid, 'nick', c.nick_enc), full_name: nameOf(dek, acc, c.uid, 'full', c.full_enc), birth_year: c.birth_year, shared: !!c.shared, archived: c.archived_at != null, created_at: c.created_at, records: q('SELECT count(*) n FROM kd_record WHERE child_id=?').get(c.id).n });
   const outRec = (dek, acc, c, r) => { let d = {}; try { d = JSON.parse(decB(dek, r.payload_enc, `kdr|${acc}|${c.uid}|${r.id}|${r.kind}`).toString('utf8')); } catch { d = { _unreadable: true }; } return { id: r.id, kind: r.kind, date: r.rec_date, data: d, rev: r.rev, created_at: r.created_at, updated_at: r.updated_at }; };
   const writable = (acc, c) => { const m = S.kdMeta(acc); if (m.blocked) throw E(403, 'This account is blocked by the administrator; you can still view, export or delete your data / اکاؤنٹ بلاک ہے، آپ ڈیٹا دیکھ، ایکسپورٹ یا حذف کر سکتے ہیں'); if (c && m.removed.includes(c.uid)) throw E(403, 'This child was removed by the administrator; you can still view, export or delete the data / اس بچے کو ایڈمن نے ہٹایا ہے'); };
-  const trg = (e) => { const m = String(e && e.message || ''); if (/limit: 10 active/.test(m)) return E(409, 'Maximum 10 active children / زیادہ سے زیادہ 10 فعال بچے'); if (/limit: 3000/.test(m)) return E(409, 'Maximum 3000 records per child / ایک بچے کے زیادہ سے زیادہ 3000 ریکارڈ'); return e; };
+  const trg = (e) => { const m = String(e && e.message || ''); if (/limit: 10 active/.test(m)) return E(409, 'Maximum 10 active children / زیادہ سے زیادہ 10 فعال بچے'); if (/limit: 3000/.test(m)) return E(409, 'Maximum 3000 records per child / ایک بچے کے زیادہ سے زیادہ 3000 ریکارڈ'); if (/limit: 20 files/.test(m)) return E(409, 'Maximum 20 files (photo, report cards, documents) per child / ایک بچے کی زیادہ سے زیادہ 20 فائلیں'); return e; };
   const wrapT = (fn) => { try { return fn(); } catch (e) { throw trg(e); } };
+  const detOf = (dek, acc, c) => { const r = q('SELECT detail_enc FROM kd_child_detail WHERE child_id=?').get(c.id); if (!r) return DETAIL({}); try { return { ...DETAIL({}), ...JSON.parse(decB(dek, r.detail_enc, `kdd|${acc}|${c.uid}`).toString('utf8')) }; } catch { return { _unreadable: true }; } };
+  const fileName = (dek, acc, c, f) => { try { return decB(dek, f.name_enc, `kdn|${acc}|${c.uid}|${f.id}`).toString('utf8'); } catch { return ''; } };
+  const outFile = (dek, acc, c, f) => ({ id: f.id, kind: f.kind, mime: f.mime, size: f.size, name: fileName(dek, acc, c, f), record_id: f.record_id, created_at: f.created_at });
+  const filesOf = (dek, acc, c) => q('SELECT id,kind,mime,size,name_enc,record_id,created_at FROM kd_file WHERE child_id=? ORDER BY id').all(c.id).map((f) => outFile(dek, acc, c, f));
   const P = {
     consentVersion: CONSENT_VERSION, kinds: KINDS_R1, limits: { children: MAX_CHILDREN, records: MAX_RECORDS, payload: MAX_PAYLOAD },
     useRing(r) { ring = r; },
@@ -92,7 +104,39 @@ function attach(S, { q, tx }) {
       return outRec(dek, acc, c, q('SELECT * FROM kd_record WHERE id=?').get(r.id));
     },
     deleteRecord(acc, id) { dekOf(acc); const { r } = P.recOf(acc, id); q('DELETE FROM kd_record WHERE id=?').run(r.id); return true; },
-    exportAll(acc) { const dek = dekOf(acc); const p = P.status(acc); const kids = q('SELECT * FROM kd_child WHERE account_id=? ORDER BY id').all(acc); return { format: 'markaz-kids-parent-export', version: 1, exported_at: new Date().toISOString(), parent: { relation: p.relation, consent_ver: p.consent_ver, consent_at: p.consent_at }, children: kids.map((c) => ({ ...outChild(dek, acc, c), records: q('SELECT * FROM kd_record WHERE child_id=? ORDER BY rec_date,id').all(c.id).map((r) => outRec(dek, acc, c, r)) })) }; },
+    // ---- full profile of a child (own encrypted record) ----
+    detail(acc, uid) { const dek = dekOf(acc); const c = childRow(acc, uid); return detOf(dek, acc, c); },
+    setDetail(acc, uid, o) {
+      const dek = dekOf(acc); const c = childRow(acc, uid); writable(acc, c);
+      if (c.archived_at != null) throw E(409, 'This child is archived; restore first / بچہ آرکائیو ہے، پہلے بحال کریں');
+      const d = DETAIL({ ...detOf(dek, acc, c), ...(o || {}) }); const pl = Buffer.from(JSON.stringify(d)); if (pl.length > 8000) throw E(413, 'Profile is too large / پروفائل بہت بڑی ہے');
+      q('INSERT INTO kd_child_detail(child_id,account_id,detail_enc,updated_at) VALUES(?,?,?,?) ON CONFLICT(child_id) DO UPDATE SET detail_enc=excluded.detail_enc,updated_at=excluded.updated_at').run(c.id, acc, encB(dek, pl, `kdd|${acc}|${uid}`), Date.now());
+      q('UPDATE kd_child SET updated_at=? WHERE id=?').run(Date.now(), c.id);
+      return d;
+    },
+    // ---- files: profile photo, report cards, documents (JPEG / PNG / PDF; encrypted with the parent key; never shown to anyone but the parent) ----
+    files(acc, uid) { const dek = dekOf(acc); const c = childRow(acc, uid); return filesOf(dek, acc, c); },
+    addFile(acc, uid, o) {
+      const dek = dekOf(acc); const c = childRow(acc, uid); writable(acc, c); o = o || {};
+      if (c.archived_at != null) throw E(409, 'This child is archived; restore first / بچہ آرکائیو ہے، پہلے بحال کریں');
+      const kind = oneOf(o.kind, ['photo', 'report', 'document'], 'File type'), mime = oneOf(o.mime, ['image/jpeg', 'image/png', 'application/pdf'], 'File format');
+      if (kind === 'photo' && mime === 'application/pdf') throw E(400, 'A photo must be JPEG or PNG / تصویر JPEG یا PNG ہو');
+      const b64 = String(o.data || ''); if (!/^[A-Za-z0-9+/=\s]+$/.test(b64)) throw E(400, 'File data is not valid / فائل درست نہیں');
+      const buf = Buffer.from(b64, 'base64'); if (!buf.length) throw E(400, 'The file is empty / فائل خالی ہے');
+      if (buf.length > FILE_CAP[kind]) throw E(413, `This file is too large (max ${Math.round(FILE_CAP[kind] / 1024)} KB) / فائل بہت بڑی ہے`);
+      if (!MAGIC[mime](buf)) throw E(400, 'The file content does not match its format / فائل کا مواد فارمیٹ سے نہیں ملتا');
+      let rid = null; if (o.record_id != null && o.record_id !== '') { const r = q('SELECT id FROM kd_record WHERE id=? AND child_id=?').get(Number(o.record_id) || 0, c.id); if (!r) throw E(404, 'Record not found / ریکارڈ نہیں ملا'); rid = r.id; }
+      const name = str(o.name, 80, 'File name').replace(/[\\/:*?"<>|]/g, '_');
+      const used = Number(q('SELECT COALESCE(sum(size),0) n FROM kd_file WHERE account_id=?').get(acc).n); if (used + buf.length > PARENT_BYTES) throw E(413, 'Storage limit (20 MB) reached; delete some files / 20 MB کی حد پوری ہو گئی');
+      return wrapT(() => tx(() => {
+        if (kind === 'photo') q("DELETE FROM kd_file WHERE child_id=? AND kind='photo'").run(c.id); // one photo per child; a new one replaces the old
+        const t = Date.now(); const id = Number(q('INSERT INTO kd_file(child_id,account_id,record_id,kind,mime,size,name_enc,data,created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(c.id, acc, rid, kind, mime, buf.length, '', Buffer.from('x'), t).lastInsertRowid);
+        q('UPDATE kd_file SET data=?,name_enc=? WHERE id=?').run(Buffer.from(encB(dek, buf, `kdf|${acc}|${uid}|${id}|${kind}`)), name ? encB(dek, Buffer.from(name), `kdn|${acc}|${uid}|${id}`) : '', id);
+        return outFile(dek, acc, c, q('SELECT id,kind,mime,size,name_enc,record_id,created_at FROM kd_file WHERE id=?').get(id)); }));
+    },
+    getFile(acc, id) { const dek = dekOf(acc); const f = q('SELECT * FROM kd_file WHERE id=? AND account_id=?').get(Number(id) || 0, acc); if (!f) throw E(404, 'File not found / فائل نہیں ملی'); const c = q('SELECT * FROM kd_child WHERE id=?').get(f.child_id); let data; try { data = decB(dek, Buffer.from(f.data).toString('utf8'), `kdf|${acc}|${c.uid}|${f.id}|${f.kind}`); } catch { throw E(503, 'This file cannot be read / فائل پڑھی نہیں جا سکتی'); } return { ...outFile(dek, acc, c, f), data }; },
+    deleteFile(acc, id) { dekOf(acc); const f = q('SELECT id FROM kd_file WHERE id=? AND account_id=?').get(Number(id) || 0, acc); if (!f) throw E(404, 'File not found / فائل نہیں ملی'); q('DELETE FROM kd_file WHERE id=?').run(f.id); return true; },
+    exportAll(acc) { const dek = dekOf(acc); const p = P.status(acc); const kids = q('SELECT * FROM kd_child WHERE account_id=? ORDER BY id').all(acc); return { format: 'markaz-kids-parent-export', version: 1, exported_at: new Date().toISOString(), parent: { relation: p.relation, consent_ver: p.consent_ver, consent_at: p.consent_at }, children: kids.map((c) => ({ ...outChild(dek, acc, c), records: q('SELECT * FROM kd_record WHERE child_id=? ORDER BY rec_date,id').all(c.id).map((r) => outRec(dek, acc, c, r)), detail: detOf(dek, acc, c), files: q('SELECT * FROM kd_file WHERE child_id=? ORDER BY id').all(c.id).map((f) => { const o = outFile(dek, acc, c, f); try { o.data_base64 = decB(dek, Buffer.from(f.data).toString('utf8'), `kdf|${acc}|${c.uid}|${f.id}|${f.kind}`).toString('base64'); } catch { o.unreadable = true; } return o; }) })) }; },
     // Erase everything the parent created (parent, children, records) AND the older kd_sync / kd_meta backup data, destroy the key, remember the erasure in the independent ledger.
     async deleteAll(acc, emailForAudit, ip) {
       const had = !!q('SELECT 1 x FROM kd_parent WHERE account_id=?').get(acc) || !!S.kdGet(acc) || !!q('SELECT 1 x FROM kd_meta WHERE account_id=?').get(acc);
@@ -106,7 +150,7 @@ function attach(S, { q, tx }) {
     reapply() { let n = 0; if (!ring) return 0; for (const acc of ring.erased()) { const had = q('SELECT 1 x FROM kd_parent WHERE account_id=?').get(acc) || q('SELECT 1 x FROM kd_sync WHERE account_id=?').get(acc) || q('SELECT 1 x FROM kd_meta WHERE account_id=?').get(acc); if (had) { tx(() => { q('DELETE FROM kd_parent WHERE account_id=?').run(acc); q('DELETE FROM kd_sync WHERE account_id=?').run(acc); q('DELETE FROM kd_meta WHERE account_id=?').run(acc); }); n++; } } return n; },
     // ---- admin, read-only. Visible only if: account not blocked, child shared, not archived, uid not in the admin-removed list. ----
     sharedList() { const rows = q("SELECT c.uid,c.account_id,c.id,c.nick_enc,c.full_enc,c.birth_year,c.updated_at,a.email,a.name FROM kd_child c JOIN kd_parent p ON p.account_id=c.account_id JOIN accounts a ON a.id=c.account_id WHERE c.shared=1 AND c.archived_at IS NULL AND p.active=1 ORDER BY c.updated_at DESC").all(); const out = []; for (const c of rows) { const m = S.kdMeta(c.account_id); if (m.blocked || m.removed.includes(c.uid)) continue; let dek; try { dek = dekOf(c.account_id); } catch { continue; } out.push({ acc: c.account_id, uid: c.uid, parent_name: c.name, parent_email: c.email, nickname: nameOf(dek, c.account_id, c.uid, 'nick', c.nick_enc), full_name: nameOf(dek, c.account_id, c.uid, 'full', c.full_enc), birth_year: c.birth_year, records: q('SELECT count(*) n FROM kd_record WHERE child_id=?').get(c.id).n, updated_at: c.updated_at }); } return out; },
-    sharedRecords(acc, uid) { acc = Number(acc) || 0; if (!UID.test(String(uid))) return null; const c = q('SELECT * FROM kd_child WHERE uid=? AND account_id=? AND shared=1 AND archived_at IS NULL').get(uid, acc); if (!c) return null; const m = S.kdMeta(acc); if (m.blocked || m.removed.includes(uid)) return null; const dek = dekOf(acc); return { child: outChild(dek, acc, c), records: q('SELECT * FROM kd_record WHERE child_id=? ORDER BY rec_date DESC,id DESC').all(c.id).map((r) => outRec(dek, acc, c, r)) }; },
+    sharedRecords(acc, uid) { acc = Number(acc) || 0; if (!UID.test(String(uid))) return null; const c = q('SELECT * FROM kd_child WHERE uid=? AND account_id=? AND shared=1 AND archived_at IS NULL').get(uid, acc); if (!c) return null; const m = S.kdMeta(acc); if (m.blocked || m.removed.includes(uid)) return null; const dek = dekOf(acc); return { child: outChild(dek, acc, c), records: q('SELECT * FROM kd_record WHERE child_id=? ORDER BY rec_date DESC,id DESC').all(c.id).map((r) => outRec(dek, acc, c, r)), detail: detOf(dek, acc, c), files: filesOf(dek, acc, c).map(({ id, kind, mime, size, record_id }) => ({ id, kind, mime, size, record_id })) }; },
     // Account deletion (by the user or by the owner) must also erase the Parent Facility key: ledger first (so a crash cannot leave readable data), then the account, then the key.
     async deletingAccount(acc, fn) { const had = !!q('SELECT 1 x FROM kd_parent WHERE account_id=?').get(acc); if (had && ring) await ring.ledgerAdd(acc); const r = fn(); if (had && ring) { await ring.del(acc); S.audit('system', 'kids.parent.erased.with.account', 'account ' + acc, ''); } return r; },
     mask,
