@@ -457,7 +457,7 @@ function Store(file, { keyHex, baseUrl }) {
     acAttendList(lid) { return q('SELECT a.id AS account_id, a.name, t.at FROM ac_attend t JOIN accounts a ON a.id=t.account_id WHERE t.live_id=? ORDER BY t.at').all(lid); },
     acLiveRemindDue(days) { return q("SELECT l.*, c.status AS course_status FROM ac_live l JOIN ac_courses c ON c.id=l.course_id WHERE l.status='published' AND l.remind_sent=0 AND l.day IN (" + days.map(() => '?').join(',') + ')').all(...days).filter((l) => l.course_status === 'published'); },
     acLiveRemindMark(id) { q('UPDATE ac_live SET remind_sent=1 WHERE id=?').run(id); },
-    // ---------- Majlis & Events: staff (permission "events") publish programmes; signed-in people may register ----------
+    // ---------- Mehfil & Events: staff (permission "events") publish programmes; signed-in people may register ----------
     evAdd(o, by) { const t = Date.now(); const r = q('INSERT INTO events(created_at,updated_at,title_ur,title_en,body_ur,body_en,day,start_time,end_time,place,city,cap,rsvp,status,by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(t, t, o.title_ur, o.title_en, o.body_ur, o.body_en, o.day, o.start_time, o.end_time, o.place, o.city, o.cap, o.rsvp, o.status, by); return Number(r.lastInsertRowid); },
     evUpdate(id, o, by) { return q('UPDATE events SET updated_at=?,title_ur=?,title_en=?,body_ur=?,body_en=?,day=?,start_time=?,end_time=?,place=?,city=?,cap=?,rsvp=?,status=?,by=? WHERE id=?').run(Date.now(), o.title_ur, o.title_en, o.body_ur, o.body_en, o.day, o.start_time, o.end_time, o.place, o.city, o.cap, o.rsvp, o.status, by, id).changes > 0; },
     evGet(id) { return q('SELECT * FROM events WHERE id=?').get(id) || null; },

@@ -114,6 +114,26 @@ function attach(S, { q, tx }) {
       q('UPDATE kd_child SET updated_at=? WHERE id=?').run(Date.now(), c.id);
       return d;
     },
+    // ---- Kids progress (weekly goal, good deeds, quiz results, certificates, ...): the server is the only copy; the phone is just a cache ----
+    progress(acc) {
+      const dek = dekOf(acc); const out = {};
+      for (const r of q('SELECT c.uid,p.rev,p.prog_enc FROM kd_child_progress p JOIN kd_child c ON c.id=p.child_id AND c.account_id=p.account_id WHERE p.account_id=? AND c.archived_at IS NULL').all(acc)) {
+        try { out[r.uid] = { rev: r.rev, data: JSON.parse(decB(dek, r.prog_enc, `kdp|${acc}|${r.uid}`).toString('utf8')) }; } catch (e) { /* unreadable row: skipped, never crashes the list */ }
+      }
+      return out;
+    },
+    setProgress(acc, uid, o) {
+      const dek = dekOf(acc); const c = childRow(acc, uid); writable(acc, c); o = o || {};
+      if (c.archived_at != null) throw E(409, 'This child is archived; restore first / بچہ آرکائیو ہے، پہلے بحال کریں');
+      const d = o.data; if (!d || typeof d !== 'object' || Array.isArray(d)) throw E(400, 'Progress must be an object / ڈیٹا درست نہیں');
+      const pl = Buffer.from(JSON.stringify(d)); if (pl.length > 60000) throw E(413, 'Progress is too large / ڈیٹا بہت بڑا ہے');
+      const cur = q('SELECT rev,prog_enc FROM kd_child_progress WHERE child_id=? AND account_id=?').get(c.id, acc);
+      const base = Number.isInteger(o.base_rev) ? o.base_rev : 0;
+      if ((cur ? cur.rev : 0) !== base) { let data = null; try { data = JSON.parse(decB(dek, cur.prog_enc, `kdp|${acc}|${uid}`).toString('utf8')); } catch (e) { /* ignore */ } const e = E(409, 'Newer data exists / نیا ڈیٹا موجود ہے'); e.extra = { rev: cur ? cur.rev : 0, data }; throw e; }
+      const rev = base + 1;
+      q('INSERT INTO kd_child_progress(child_id,account_id,rev,prog_enc,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(child_id) DO UPDATE SET rev=excluded.rev,prog_enc=excluded.prog_enc,updated_at=excluded.updated_at').run(c.id, acc, rev, encB(dek, pl, `kdp|${acc}|${uid}`), Date.now());
+      return { rev };
+    },
     // ---- files: profile photo, report cards, documents (JPEG / PNG / PDF; encrypted with the parent key; never shown to anyone but the parent) ----
     files(acc, uid) { const dek = dekOf(acc); const c = childRow(acc, uid); return filesOf(dek, acc, c); },
     addFile(acc, uid, o) {
@@ -136,7 +156,7 @@ function attach(S, { q, tx }) {
     },
     getFile(acc, id) { const dek = dekOf(acc); const f = q('SELECT * FROM kd_file WHERE id=? AND account_id=?').get(Number(id) || 0, acc); if (!f) throw E(404, 'File not found / فائل نہیں ملی'); const c = q('SELECT * FROM kd_child WHERE id=?').get(f.child_id); let data; try { data = decB(dek, Buffer.from(f.data).toString('utf8'), `kdf|${acc}|${c.uid}|${f.id}|${f.kind}`); } catch { throw E(503, 'This file cannot be read / فائل پڑھی نہیں جا سکتی'); } return { ...outFile(dek, acc, c, f), data }; },
     deleteFile(acc, id) { dekOf(acc); const f = q('SELECT id FROM kd_file WHERE id=? AND account_id=?').get(Number(id) || 0, acc); if (!f) throw E(404, 'File not found / فائل نہیں ملی'); q('DELETE FROM kd_file WHERE id=?').run(f.id); return true; },
-    exportAll(acc) { const dek = dekOf(acc); const p = P.status(acc); const kids = q('SELECT * FROM kd_child WHERE account_id=? ORDER BY id').all(acc); return { format: 'markaz-kids-parent-export', version: 1, exported_at: new Date().toISOString(), parent: { relation: p.relation, consent_ver: p.consent_ver, consent_at: p.consent_at }, children: kids.map((c) => ({ ...outChild(dek, acc, c), records: q('SELECT * FROM kd_record WHERE child_id=? ORDER BY rec_date,id').all(c.id).map((r) => outRec(dek, acc, c, r)), detail: detOf(dek, acc, c), files: q('SELECT * FROM kd_file WHERE child_id=? ORDER BY id').all(c.id).map((f) => { const o = outFile(dek, acc, c, f); try { o.data_base64 = decB(dek, Buffer.from(f.data).toString('utf8'), `kdf|${acc}|${c.uid}|${f.id}|${f.kind}`).toString('base64'); } catch { o.unreadable = true; } return o; }) })) }; },
+    exportAll(acc) { const dek = dekOf(acc); const p = P.status(acc); const kids = q('SELECT * FROM kd_child WHERE account_id=? ORDER BY id').all(acc); return { format: 'markaz-kids-parent-export', version: 1, exported_at: new Date().toISOString(), parent: { relation: p.relation, consent_ver: p.consent_ver, consent_at: p.consent_at }, children: kids.map((c) => ({ ...outChild(dek, acc, c), records: q('SELECT * FROM kd_record WHERE child_id=? ORDER BY rec_date,id').all(c.id).map((r) => outRec(dek, acc, c, r)), detail: detOf(dek, acc, c), progress: ((r) => { try { return r ? { rev: r.rev, data: JSON.parse(decB(dek, r.prog_enc, `kdp|${acc}|${c.uid}`).toString('utf8')) } : null; } catch { return null; } })(q('SELECT rev,prog_enc FROM kd_child_progress WHERE child_id=?').get(c.id)), files: q('SELECT * FROM kd_file WHERE child_id=? ORDER BY id').all(c.id).map((f) => { const o = outFile(dek, acc, c, f); try { o.data_base64 = decB(dek, Buffer.from(f.data).toString('utf8'), `kdf|${acc}|${c.uid}|${f.id}|${f.kind}`).toString('base64'); } catch { o.unreadable = true; } return o; }) })) }; },
     // Erase everything the parent created (parent, children, records) AND the older kd_sync / kd_meta backup data, destroy the key, remember the erasure in the independent ledger.
     async deleteAll(acc, emailForAudit, ip) {
       const had = !!q('SELECT 1 x FROM kd_parent WHERE account_id=?').get(acc) || !!S.kdGet(acc) || !!q('SELECT 1 x FROM kd_meta WHERE account_id=?').get(acc);

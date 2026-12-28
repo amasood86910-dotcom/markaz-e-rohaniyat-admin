@@ -1,5 +1,5 @@
 'use strict';
-// Kids Parent Facility schema (v2, owner-approved design). ADDITIVE ONLY (v3 adds kd_child_detail and kd_file, owner-approved 27 Dec 2026): five new tables, no existing table is touched. No Premium / membership / payment column anywhere.
+// Kids Parent Facility schema (v2, owner-approved design). ADDITIVE ONLY (v3 adds kd_child_detail and kd_file, owner-approved 27 Dec 2026; v4 adds kd_child_progress, owner-approved 28 Dec 2026): five new tables, no existing table is touched. No Premium / membership / payment column anywhere.
 module.exports = `
 CREATE TABLE IF NOT EXISTS kd_parent(
   account_id   INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
@@ -53,6 +53,14 @@ CREATE TABLE IF NOT EXISTS kd_child_detail(
   child_id     INTEGER PRIMARY KEY,
   account_id   INTEGER NOT NULL,
   detail_enc   TEXT NOT NULL CHECK(length(detail_enc)<=12000),
+  updated_at   INTEGER NOT NULL,
+  FOREIGN KEY(child_id,account_id) REFERENCES kd_child(id,account_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS kd_child_progress(
+  child_id     INTEGER PRIMARY KEY,
+  account_id   INTEGER NOT NULL,
+  rev          INTEGER NOT NULL DEFAULT 1,
+  prog_enc     TEXT NOT NULL CHECK(length(prog_enc)<=100000),
   updated_at   INTEGER NOT NULL,
   FOREIGN KEY(child_id,account_id) REFERENCES kd_child(id,account_id) ON DELETE CASCADE
 );
