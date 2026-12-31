@@ -1,5 +1,5 @@
 'use strict';
-// Rishte-e-Azdwaj - PHASE 1C: search, suggestions with an explained compatibility score (versioned), shortlist, interests with full status history, block / report,
+// Rishta-e-Azdwaj - PHASE 1C: search, suggestions with an explained compatibility score (versioned), shortlist, interests with full status history, block / report,
 // recently viewed, saved searches, excluded profiles, comparison, usage limits taken from the member's package (Admin data), contact reveal only after acceptance.
 // Rules: men see only women and women only men; only APPROVED, not-paused, not-hidden profiles are ever shown; other members never receive name, date of birth, family,
 // guardian or religious details - only the public card; every request is checked against the member's OWN profile (ids come from the token, never from the client).

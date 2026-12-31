@@ -1,5 +1,5 @@
 'use strict';
-// Rishte-e-Azdwaj Phase 2B: family / guardian supervision. The member invites a guardian with a ONE-TIME code (stored only as a hash, valid 7 days).
+// Rishta-e-Azdwaj Phase 2B: family / guardian supervision. The member invites a guardian with a ONE-TIME code (stored only as a hash, valid 7 days).
 // The guardian signs in with his own account and sees ONLY what the member allowed (view-only; never messages, never contact details of others).
 // The member can switch it off at any time. Every change is written to an append-only history. Admin sees the links with permission rz.family.
 const crypto = require('node:crypto');

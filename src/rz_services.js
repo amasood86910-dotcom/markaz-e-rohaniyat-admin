@@ -1,5 +1,5 @@
 'use strict';
-// Rishte-e-Azdwaj Phase 2C: meetings and follow-ups, verification (types are defined by the Admin, none are built in), success stories,
+// Rishta-e-Azdwaj Phase 2C: meetings and follow-ups, verification (types are defined by the Admin, none are built in), success stories,
 // guidance requests and staff-assistance requests. Everything a member writes is stored on the server; staff answer from the Admin panel.
 module.exports = function rzServices(x) {
   const { encBuf, decBuf, sniffImg, store2, readBody, R, store, HttpErr, readJson, A, slow, db, q, tx, clean, gate, need, notify, needKey, me, planOf, accOf, blocked, encS, decS, now } = x;
@@ -57,10 +57,11 @@ CREATE INDEX IF NOT EXISTS ix_rz_req_s ON rz_request(status, created_at);
   // ---- verification documents (CNIC, certificate ...): encrypted, kept only until staff decide (then deleted), staff view needs rz.verify + rz.sensitive + a written reason and is audited ----
   const DOC_MAX = 3 * 1024 * 1024, DOC_COUNT = 3, sniffDoc = (b) => sniffImg(b) || (b.length > 8 && b.subarray(0, 5).toString('latin1') === '%PDF-' ? 'application/pdf' : null);
   const dropDocs = async (vid) => { const rows = q('SELECT id,file_id FROM rz_vdoc WHERE verification_id=?').all(vid); q('DELETE FROM rz_vdoc WHERE verification_id=?').run(vid); for (const r of rows) await store2().del(r.file_id).catch(() => {}); };
+  const rzBody = async (c, max) => { if (!/json/i.test(String(c.req.headers['content-type'] || ''))) return readBody(c.req, max); const raw = await readBody(c.req, Math.ceil(max * 1.4) + 2048); let j; try { j = JSON.parse(raw.toString('utf8')); } catch (e) { throw new HttpErr(400, 'Bad request / غلط درخواست'); } const s = j && typeof j.b64 === 'string' ? j.b64 : ''; if (!s || !/^[A-Za-z0-9+/]+=*$/.test(s)) throw new HttpErr(400, 'Bad request / غلط درخواست'); const b = Buffer.from(s, 'base64'); if (b.length > max) throw new HttpErr(413, 'File is too big (max 3 MB) / فائل بہت بڑی ہے'); return b; };
   R('POST', '/api/app/rz/verifications/:id/docs', null, async (c) => {
     needKey(); const a = gate(c); const { p } = me(a); const fs = store2(); slow(c, 'RZVD' + a.id, 20, 3600000);
     const v = q('SELECT * FROM rz_verification WHERE id=? AND profile_id=?').get(Number(c.p.id), p.id); if (!v) throw new HttpErr(404, 'Not found / نہیں ملا'); if (v.status !== 'requested') throw new HttpErr(409, 'Documents can be added only while the request is open / درخواست کھلی ہونے پر ہی');
-    if (Number(c.req.headers['content-length'] || 0) > DOC_MAX) throw new HttpErr(413, 'File is too big (max 3 MB) / فائل بہت بڑی ہے'); const buf = await readBody(c.req, DOC_MAX); const mime = sniffDoc(buf); if (!mime) throw new HttpErr(400, 'Only a real JPEG, PNG, WebP or PDF file is accepted / صرف JPEG، PNG، WebP یا PDF');
+    if (Number(c.req.headers['content-length'] || 0) > DOC_MAX * 1.4 + 4096) throw new HttpErr(413, 'File is too big (max 3 MB) / فائل بہت بڑی ہے'); const buf = await rzBody(c, DOC_MAX); const mime = sniffDoc(buf); if (!mime) throw new HttpErr(400, 'Only a real JPEG, PNG, WebP or PDF file is accepted / صرف JPEG، PNG، WebP یا PDF');
     if (q('SELECT count(*) n FROM rz_vdoc WHERE verification_id=?').get(v.id).n >= DOC_COUNT) throw new HttpErr(409, 'At most ' + DOC_COUNT + ' files / زیادہ سے زیادہ ' + DOC_COUNT + ' فائلیں');
     const id = require('node:crypto').randomBytes(12).toString('hex'), fid = require('./files').newId(); await fs.put({ id: fid, ext: 'enc', orig: '', by: 'member' }, encBuf(buf, 'doc-' + id));
     try { q('INSERT INTO rz_vdoc(id,verification_id,file_id,mime,size,created_at) VALUES(?,?,?,?,?,?)').run(id, v.id, fid, mime, buf.length, now()); } catch (e) { await fs.del(fid).catch(() => {}); throw e; }

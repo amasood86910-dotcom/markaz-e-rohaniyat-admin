@@ -1,5 +1,5 @@
 'use strict';
-// Rishte-e-Azdwaj PHASE 2A: messages after mutual acceptance.
+// Rishta-e-Azdwaj PHASE 2A: messages after mutual acceptance.
 // upgrade vs extension separate), offline-payment orders approved by an authorised Admin, member isolation, Premium / Feature-control gate. Nothing is deployed by this test.
 const assert = require('node:assert/strict'), crypto = require('node:crypto'), os = require('node:os');
 const { Store } = require('../src/db'), { createServer } = require('../src/server'), K = require('../src/cryptoutil');
@@ -39,7 +39,7 @@ let pass = 0, fail = 0; const t = async (n, f) => { try { await f(); pass++; con
   const chat = await mkPkg('Chat', { search_basic: 60, interest_send: 20, messaging: 3 }); const nochat = await mkPkg('NoChat', { search_basic: 60, interest_send: 20 });
   give(sm, chat); give(f1, chat); give(f2, nochat); give(sm2, chat);
   let iid; const M = (m, u, b, who) => P(m, '/messages/' + u, b, who);
-  console.log('\nRishte-e-Azdwaj 2A: messages');
+  console.log('\nRishta-e-Azdwaj 2A: messages');
   await t('no messages before acceptance (403) and strangers get 404', async () => { assert.equal((await P('POST', '/interests/' + f1.no, {}, sm)).status, 200); iid = store.db.prepare('SELECT id FROM rz_interest').get().id; assert.equal((await M('POST', iid, { text: 'hi' }, sm)).status, 403); assert.equal((await M('POST', iid, { text: 'hi' }, f1)).status, 403); assert.equal((await M('GET', iid, null, f1)).status, 403); assert.equal((await M('GET', iid, null, sm2)).status, 404); assert.equal((await M('POST', iid, { text: 'x' }, sm2)).status, 404); });
   await t('after acceptance both can write; text is encrypted in the database; the other side reads it and it is marked read', async () => { assert.equal((await P('POST', '/interests/' + iid + '/accept', {}, f1)).status, 200); const r = await M('POST', iid, { text: 'Assalamu alaikum', idem: 'k1' }, sm); assert.equal(r.status, 200); const raw = JSON.stringify(store.db.prepare('SELECT * FROM rz_msg').all()); assert.ok(!raw.includes('Assalamu')); const l = (await M('GET', iid, null, f1)).j; assert.equal(l.rows.length, 1); assert.equal(l.rows[0].text, 'Assalamu alaikum'); assert.equal(l.rows[0].mine, false); assert.equal((await M('GET', iid, null, sm)).j.rows[0].read, true); assert.equal((await P('GET', '/messages', null, f1)).j.rows[0].unread, 0); });
   await t('the same message sent twice (same key) is stored once; the receiver got an in-app notification without the text', async () => { const r = await M('POST', iid, { text: 'Assalamu alaikum', idem: 'k1' }, sm); assert.equal(r.j.duplicate, true); assert.equal(store.db.prepare('SELECT count(*) n FROM rz_msg').get().n, 1); const n = store.db.prepare("SELECT * FROM rz_notification WHERE kind='message'").all(); assert.ok(n.length >= 1); assert.ok(!JSON.stringify(n).includes('Assalamu')); assert.ok(!JSON.stringify(store.auditList ? store.auditList(200) : '').includes('Assalamu')); });

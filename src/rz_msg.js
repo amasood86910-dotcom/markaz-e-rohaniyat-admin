@@ -1,5 +1,5 @@
 'use strict';
-// Rishte-e-Azdwaj Phase 2A: messages, only between two profiles whose interest was ACCEPTED (mutual), never between others.
+// Rishta-e-Azdwaj Phase 2A: messages, only between two profiles whose interest was ACCEPTED (mutual), never between others.
 // Text is encrypted at rest (key MARKAZ_RZ_KEY). The audit/notifications never carry message text. Kept 12 months, then purged.
 module.exports = function rzMsg(x) {
   const { R, HttpErr, readJson, A, slow, db, q, tx, gate, notify, needKey, me, blocked, planOf, spend, accOf, encS, decS, now, DAY } = x;

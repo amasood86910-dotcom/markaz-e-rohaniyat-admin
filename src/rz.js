@@ -1,5 +1,5 @@
 'use strict';
-// Rishte-e-Azdwaj (Matrimonial) - PHASE 1A: tables, Super-Admin permission layer, packages, add-ons, server-side pricing, orders.
+// Rishta-e-Azdwaj (Matrimonial) - PHASE 1A: tables, Super-Admin permission layer, packages, add-ons, server-side pricing, orders.
 // Owner-approved 29 Dec 2026 (additive tables "rz_*"; per-Admin permission layer; offline payment with Admin approval).
 // Rules kept here:
 //  - nothing about prices, durations, facilities, limits or eligibility is fixed in code: all of it is Admin data;

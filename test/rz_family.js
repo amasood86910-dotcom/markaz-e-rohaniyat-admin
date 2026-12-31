@@ -1,5 +1,5 @@
 'use strict';
-// Rishte-e-Azdwaj PHASE 2B: family / guardian supervision.
+// Rishta-e-Azdwaj PHASE 2B: family / guardian supervision.
 // upgrade vs extension separate), offline-payment orders approved by an authorised Admin, member isolation, Premium / Feature-control gate. Nothing is deployed by this test.
 const assert = require('node:assert/strict'), crypto = require('node:crypto'), os = require('node:os');
 const { Store } = require('../src/db'), { createServer } = require('../src/server'), K = require('../src/cryptoutil');
@@ -40,7 +40,7 @@ let pass = 0, fail = 0; const t = async (n, f) => { try { await f(); pass++; con
   const F = (m, u, b, who) => P(m, '/family' + u, b, who);
   const guardian = await mkAcc('dad@example.com', false), stranger = await mkAcc('stranger@example.com', false);
   let code, fid;
-  console.log('\nRishte-e-Azdwaj 2B: family');
+  console.log('\nRishta-e-Azdwaj 2B: family');
   await t('a member invites a guardian; the code is shown once and only its hash is stored; the name is encrypted', async () => { const r = await F('POST', '', { name: 'Raza Senior', relation: 'father', can_interests: true }, f1); assert.equal(r.status, 200); code = r.j.code; fid = r.j.id; assert.equal(code.length, 12); const raw = JSON.stringify(store.db.prepare('SELECT * FROM rz_family').all()); assert.ok(!raw.includes(code) && !raw.includes('Raza Senior')); const l = (await F('GET', '', null, f1)).j.rows; assert.equal(l[0].name, 'Raza Senior'); assert.equal(l[0].code, undefined); });
   await t('bad names / relations are refused; at most 4 family members', async () => { assert.equal((await F('POST', '', { name: 'x', relation: 'father' }, f1)).status, 400); assert.equal((await F('POST', '', { name: 'Abc Def', relation: 'friend' }, f1)).status, 400); for (let i = 0; i < 3; i++) assert.equal((await F('POST', '', { name: 'Member ' + i, relation: 'uncle' }, f1)).status, 200); assert.equal((await F('POST', '', { name: 'Fifth One', relation: 'aunt' }, f1)).status, 409); });
   await t('a wrong code or the member herself cannot link; the right code links a guardian WITHOUT Premium', async () => { assert.equal((await F('POST', '/redeem', { code: 'AAAAAAAAAAAA' }, guardian)).status, 404); assert.equal((await F('POST', '/redeem', { code }, f1)).status, 403); assert.equal((await F('POST', '/redeem', { code }, guardian)).status, 200); assert.equal((await F('POST', '/redeem', { code }, stranger)).status, 404, 'one-time'); });
