@@ -906,6 +906,7 @@ function createServer(store, opts = {}) {
   R('GET', '/api/audit', 'owner', (c) => c.send(200, { rows: store.auditList(Number(c.url.searchParams.get('limit')) || 100, Number(c.url.searchParams.get('offset')) || 0), verify: store.auditVerify() }));
 
   const EXT = require('./ext')({ R, store, C, RL, HttpErr, readJson, opts });
+  require('./rz')({ R, store, HttpErr, readJson, A, slow, accOf: (c) => store.accountByToken(bearer(c)), RL, opts, readBody, push: pushSvc });
   require('./aichat')({ R, store, HttpErr, readJson, opts, A, slow, RL, accOf: (c) => store.accountByToken(bearer(c)), devOk: devId });
   const serveStatic = (c) => { let p = c.url.pathname === '/' ? '/index.html' : c.url.pathname; const f = path.normalize(path.join(PUB, p)); if (!f.startsWith(PUB + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) throw new HttpErr(404, 'Not found'); const st = fs.statSync(f); c.send(200, fs.readFileSync(f), { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"` }); };
 
