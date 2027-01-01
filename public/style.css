@@ -232,3 +232,8 @@ nav.side details.msec a{color:#1d2b24}
 @media print{.modbar{display:none}}
 /* R9: the phone preview is as long as the app menu (no inner scrollbar) and scrolls with the page */
 .mbright{position:static!important;max-height:none!important;overflow:visible!important}.mbphone{max-height:none!important;overflow:visible!important}
+/* R10 fix (found by the UI click-through): the active link in the phone drawer must stay white on green */
+nav.side details.msec a.on{color:#fff!important}
+
+/* R10.3: the Administration panel lives inside the header; keep the header above the module bar so the panel is never hidden behind it */
+header.top{z-index:30}
