@@ -51,7 +51,7 @@ const grpSchema = (label, en) => ({ label, en, t: 'list', title: (i) => (i.ur ||
 
 const SCHEMA = {
   khanqah: { t: 'rich', label: 'خانقاہ کا تعارف', en: 'About the Khanqah' },
-  murshid: { label: 'مرشد کا تعارف', en: 'Murshid biography (verified text only)', t: 'obj', f: [{ k: 'bio', ...BI('Biography', 12) }] },
+  murshid: { label: 'مرشد کا تعارف', en: 'Murshid biography (verified text only)', t: 'obj', f: [{ k: 'bio', t: 'rich', label: 'Biography' }] },
   wazaif: { label: 'وظائف', en: 'Wazaif / Zikr', t: 'list', title: (i) => (i.title_ur || i.title_en || '(untitled)') + (i.verified ? '' : '  · unverified'), blank: () => ({ title_ur: '', title_en: '', arabic: '', ur: '', en: '', ref: '', verified: false }),
     f: [T('title_ur', 'Title (Urdu)'), T('title_en', 'Title (English)'), { k: 'arabic', t: 'area', label: 'Arabic text', cls: 'ar', dir: 'rtl' }, { k: 'ur', t: 'area', label: 'Urdu meaning / instructions', dir: 'rtl' }, { k: 'en', t: 'area', label: 'English meaning / instructions' }, T('audio', 'Recitation audio (optional): upload a file or paste an https:// link. Only attach audio that matches this exact Arabic text', { dir: 'ltr', up: true }), T('ref', 'Source / ijazat (required if verified)'), { k: 'verified', t: 'bool', label: 'Verified by the Khanqah (shows without the "unverified" notice)' }] },
   library: { label: 'اسلامی لائبریری', en: 'Library: books by category (bulk upload)', t: 'custom' },
@@ -349,10 +349,11 @@ function shell(active, ...content) {
     ['\u{1F9D2}', 'Gulshan-e-Atfal', [['#/kidsreview', 'Kids progress', 'kidsreview'], ['#/cms?section=kd_items', 'Kids content (stories, Qaida, duas)', 'read'], ['#/cms?section=kd_quiz', 'Kids quiz', 'read'], ['#/cms?section=kd_deeds', 'Good deeds chart', 'read'], ['#/premium?for=kids', 'Parent facility (on the Premium page)', 'premium']]],
     ['\u{1F393}', 'Online Academy', [['#/academy', 'Academy \u00B7 courses', 'read']]], ['\u{1F48D}', 'Rishta-e-Azdwaj', RZT],
     ['\u2B50', 'Members & Premium', [['#/premium', 'Premium', 'premium'], ['#/features', 'Feature control', 'edit'], ['#/payments', 'Payments', 'premium'], ['#/accounts', 'Accounts', 'accounts'], ['#/members', 'Premium codes', 'accounts']]],
+    ['\u{1F49D}', 'Donations', [['#/donations', 'Donation records', 'donations']]],
     ['\u2753', 'Q&A', [['#/ifta', 'Islamic Q&A', 'ifta'], ['#/aichat', 'AI Q&A (Fanoos)', 'aichat']]],
     ['\u{1F4C5}', 'Events & Media', [['#/appt', 'Appointments', 'appt'], ['#/notify', 'Notifications', 'accounts'], ['#/events', 'Mehfil & Events', 'events'], ['#/live', 'Live & Media', 'media']]]];
   const adminItems = [['#/users', '\u{1F465}', 'Admin users & roles', 'users'], ['#/security', '\u{1F6E1}\uFE0F', 'Security & backups', 'users'], ['#/settings', '\u2699\uFE0F', 'App settings', 'read'], ['#/audit', '\u{1F4DC}', 'Audit log', 'audit'], ['#/emaillog', '\u2709\uFE0F', 'Email log', 'audit'], ['#/trash', '\u{1F5D1}\uFE0F', 'Recycle bin', 'accounts'], ['#/account', '\u{1F64B}', 'My account', 'read']].filter((x) => perm(x[3]));
-  const mods = groups.map(([ic, name, items]) => [ic, name, items.filter((x) => perm(x[2]))]).filter((m) => m[2].length);
+  const mods = groups.map(([ic, name, items]) => [ic, name, items.filter((x) => perm(x[2]) || (x[0] === '#/notify' && perm('notify')))]).filter((m) => m[2].length);
   const curHash = location.hash || '#/';
   const itemOn = (href) => (href.includes('?') ? (curHash.startsWith(href) || (href === '#/rz?tab=hm' && curHash === '#/rz')) : (href === active && !mods.some((m) => m[2].some((x) => x[0].includes('?') && x[0].split('?')[0] === active && curHash.startsWith(x[0])))));
   const modOn = (m) => m[2].some((x) => itemOn(x[0]));
@@ -1189,6 +1190,45 @@ async function livePage() {
   shell('#/live', h('div', { class: 'card' }, h('h2', null, 'Live & Media'), h('p', { class: 'mu' }, 'Links shown in the app (Home > Khanqah). Use the full https link of the live stream or video. Date and time are Pakistan time. Draft = hidden, Published = visible, Ended = stays as archive. The app never plays anything itself; it opens your link.')),
     form(null), ...items.map(form));
 }
+// ---- Donation records (permission "donations"; export also needs "export"). Private register + numbered receipts; void, never delete; audited.
+const DON = { tab: 'list', f: { purpose: '', method: '', from: '', to: '' }, rc: null };
+async function donationsPage() {
+  const qs = Object.entries(DON.f).filter(([, v]) => v).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+  const r = await api('GET', '/api/donations' + (qs ? '?' + qs : '')); const fmt = (n) => Number(n).toLocaleString('en-US') + ' PKR';
+  const go = (t) => () => { DON.tab = t; donationsPage(); };
+  const tabs = h('div', { class: 'row rowg nop' }, ...[['list', 'Records'], ['add', 'Add donation'], ['rc', 'Receipt'], ['who', 'Who can see']].map(([k, l]) => h('button', { class: DON.tab === k ? 'sm don-tab-on' : 'sec2 sm', type: 'button', onclick: go(k) }, l)));
+  const sel = (id, opts, val, onch) => { const s = h('select', { id, onchange: onch }, h('option', { value: '' }, 'All'), ...opts.map((o) => h('option', { value: o }, o))); s.value = val; return s; };
+  const FL = (t, el) => h('label', { class: 'don-fl' }, h('span', { class: 'mu' }, t), el);
+  let body;
+  if (DON.tab === 'list') {
+    const pf = sel('don_p', r.purposes, DON.f.purpose, (e) => { DON.f.purpose = e.target.value; donationsPage(); }), mf = sel('don_m', r.methods, DON.f.method, (e) => { DON.f.method = e.target.value; donationsPage(); });
+    const fr = h('input', { type: 'date', value: DON.f.from, onchange: (e) => { DON.f.from = e.target.value; donationsPage(); } }), to = h('input', { type: 'date', value: DON.f.to, onchange: (e) => { DON.f.to = e.target.value; donationsPage(); } });
+    const ex = h('button', { class: 'sec2 sm', type: 'button', id: 'don_export', onclick: async () => { try { const x = await api('GET', '/api/donations/export' + (qs ? '?' + qs : '')); const a = h('a', { href: URL.createObjectURL(new Blob([x.csv], { type: 'text/csv' })), download: x.name }); document.body.append(a); a.click(); a.remove(); toast(x.rows + ' row(s) exported (written to the audit log)'); } catch (e) { toast(e.message, true); } } }, 'Export CSV');
+    const rows = r.rows.map((x) => h('tr', { class: x.void ? 'don-void' : '' }, h('td', null, x.no), h('td', null, x.date), h('td', null, x.donor || 'Anonymous'), h('td', null, fmt(x.amount)), h('td', null, x.purpose), h('td', null, x.method),
+      h('td', null, x.void ? h('span', { class: 'tag bad' }, 'VOID: ' + x.void_reason) : h('span', null, h('a', { href: '#', onclick: async (e) => { e.preventDefault(); try { DON.rc = (await api('GET', '/api/donations/' + x.id)).record; DON.tab = 'rc'; donationsPage(); } catch (er) { toast(er.message, true); } } }, 'Receipt'), ' · ',
+        h('a', { href: '#', onclick: async (e) => { e.preventDefault(); const why = prompt('Reason for voiding (required, at least 3 letters). The record stays in the list.'); if (!why) return; try { await api('POST', '/api/donations/' + x.id + '/void', { reason: why }); toast('Voided'); donationsPage(); } catch (er) { toast(er.message, true); } } }, 'Void')))));
+    body = h('div', { class: 'card nop' }, h('h2', null, 'Donation records'), h('p', { class: 'mu' }, 'A private register of donations received offline, entered by hand. Not shown in the app. Wrong entries are voided, never deleted.'),
+      h('div', { class: 'row rowg' }, FL('Purpose', pf), FL('Method', mf), FL('From', fr), FL('To', to), ex),
+      h('div', { class: 'don-tot' }, h('div', null, 'Total (not voided)', h('b', null, fmt(r.totals.total))), h('div', null, 'Entries', h('b', null, String(r.totals.count))), h('div', null, 'Voided', h('b', null, String(r.totals.voided)))),
+      r.rows.length ? h('table', null, h('tr', null, ...['No.', 'Date', 'Donor', 'Amount', 'Purpose', 'Method', ''].map((t) => h('th', null, t))), ...rows) : h('p', { class: 'mu' }, 'No records yet.'));
+  } else if (DON.tab === 'add') {
+    const d = h('input', { type: 'date', id: 'don_d', value: new Date().toISOString().slice(0, 10) }), n = h('input', { type: 'text', id: 'don_n', maxlength: 120, placeholder: 'Empty = Anonymous' }), a = h('input', { type: 'number', id: 'don_a', min: 1, step: 1 });
+    const p = h('input', { type: 'text', id: 'don_pu', maxlength: 120, list: 'don_pl', placeholder: 'Choose or type' }), pl = h('datalist', { id: 'don_pl' }, ...r.purposes.map((x) => h('option', { value: x })));
+    const m = h('select', { id: 'don_me' }, ...r.methods.map((x) => h('option', { value: x }, x))), rf = h('input', { type: 'text', id: 'don_rf', maxlength: 80 }), nt = h('input', { type: 'text', id: 'don_nt', maxlength: 300 });
+    body = h('div', { class: 'card nop' }, h('h2', null, 'Add donation'), h('div', { class: 'row rowg' }, FL('Date', d), FL('Donor name', n), FL('Amount (PKR, whole rupees)', a)), h('div', { class: 'row rowg' }, FL('Purpose (from Content > Donation purposes)', p), pl, FL('Method', m), FL('Reference (optional)', rf)), h('div', { class: 'row rowg' }, FL('Note (optional)', nt)),
+      h('button', { type: 'button', id: 'don_save', onclick: async () => { try { const x = await api('POST', '/api/donations', { date: d.value, donor: n.value, amount: Number(a.value), purpose: p.value, method: m.value, ref: rf.value, note: nt.value }); DON.rc = x.record; DON.tab = 'rc'; toast('Saved as ' + x.record.no); donationsPage(); } catch (e) { toast(e.message, true); } } }, 'Save record'), h('span', { class: 'mu' }, ' The receipt number is given automatically.'));
+  } else if (DON.tab === 'rc') {
+    const x = DON.rc || r.rows.find((y) => !y.void);
+    body = x ? h('div', { class: 'card' }, h('div', { class: 'don-rc' }, h('h3', null, 'Al Mustafa Markaz-e-Rohaniyat'), h('p', { class: 'mu don-c' }, 'Donation receipt'),
+      h('table', null, ...[['Receipt no.', x.no], ['Date', x.date], ['Received from', x.donor || 'Anonymous'], ['Amount', fmt(x.amount)], ['Purpose', x.purpose || '-'], ['Method', x.method], ['Status', x.void ? 'VOID' : 'Valid']].map(([k, v]) => h('tr', null, h('td', null, k), h('td', null, h('b', null, v))))),
+      h('p', { class: 'mu don-c' }, 'Jazakum Allah khairan')), h('p', { class: 'nop don-c' }, h('button', { type: 'button', onclick: () => window.print() }, 'Print receipt'))) : h('div', { class: 'card nop' }, h('p', { class: 'mu' }, 'Open a receipt from the Records tab, or save a donation first.'));
+  } else {
+    body = h('div', { class: 'card nop' }, h('h2', null, 'Who can see Donations'), h('table', null, h('tr', null, ...['Role', 'See / add / void', 'Export CSV'].map((t) => h('th', null, t))),
+      ...[['Super Admin', '✔', '✔'], ['Admin', '✔', '✔'], ['Donation Manager', '✔', '✔'], ['Every other role', '✖ (menu hidden, server refuses)', '✖']].map((row) => h('tr', null, ...row.map((t) => h('td', null, t))))),
+      h('p', { class: 'mu' }, 'Uses the existing permission "donations" (export also needs "export" and "donations"). Donor details are private: never in the app, never in content.json. Every add, void, receipt view and export is in the Audit log.'));
+  }
+  shell('#/donations', tabs, body);
+}
 async function notifyPage() {
   const r = await api('GET', '/api/notify/status'); const m = r.messages || {};
   let sent = { items: [] }, rems = { items: [] }; const canN = perm('notify'); if (canN) { try { sent = await api('GET', '/api/notify/sent'); rems = await api('GET', '/api/notify/reminders'); } catch {} }
@@ -1467,7 +1507,7 @@ async function route() {
     if (hsh === '#/edit/chehal_hadees' || hsh === '#/edit/chehal_hadees_cfg') return await hadeesPage(hsh.endsWith('cfg') ? 'menu' : undefined);
     if (hsh === '#/edit/ibadat' || hsh === '#/edit/ibadat_groups') return await ibadatPage(hsh.endsWith('groups') ? 'cats' : undefined);
     if (hsh.startsWith('#/edit/')) return await editSection(hsh.slice(7));
-    return await ({ '#/menu': menuBuilder, '#/payments': paymentsPage, '#/kidsreview': kidsReviewPage, '#/academy': academyPage, '#/images': images, '#/files': filesPage, '#/versions': versions, '#/verify': verifyPage, '#/cms': cmsPage, '#/security': securityPage, '#/settings': settingsPage, '#/pdftext': pdfText, '#/users': users, '#/members': members, '#/accounts': accounts, '#/ifta': iftaPage, '#/aichat': aiChatPage, '#/appt': apptPage, '#/notify': notifyPage, '#/events': eventsPage, '#/live': livePage, '#/rz': rzPage, '#/premium': premium, '#/features': featuresPage, '#/audit': audit, '#/emaillog': emailLog, '#/trash': trashPage, '#/account': account }[hsh] || dashboard)();
+    return await ({ '#/menu': menuBuilder, '#/payments': paymentsPage, '#/kidsreview': kidsReviewPage, '#/academy': academyPage, '#/images': images, '#/files': filesPage, '#/versions': versions, '#/verify': verifyPage, '#/cms': cmsPage, '#/security': securityPage, '#/settings': settingsPage, '#/pdftext': pdfText, '#/users': users, '#/members': members, '#/accounts': accounts, '#/ifta': iftaPage, '#/aichat': aiChatPage, '#/appt': apptPage, '#/notify': notifyPage, '#/donations': donationsPage, '#/events': eventsPage, '#/live': livePage, '#/rz': rzPage, '#/premium': premium, '#/features': featuresPage, '#/audit': audit, '#/emaillog': emailLog, '#/trash': trashPage, '#/account': account }[hsh] || dashboard)();
   } catch (e) { if (e.message !== 'signed out') toast(e.message, true); }
 }
 /* Opening another page always starts at the top (the browser used to keep the old scroll position, so a new page showed its middle or bottom) */

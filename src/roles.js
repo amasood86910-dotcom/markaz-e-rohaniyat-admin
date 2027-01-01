@@ -44,6 +44,8 @@ function need(level, method, pathname) {
   if (/^\/api\/appt/.test(pathname)) return 'appt';
   if (/^\/api\/events/.test(pathname)) return 'events';
   if (/^\/api\/live/.test(pathname)) return 'media';
+  if (/^\/api\/donations\/export/.test(pathname)) return 'export'; // donation records: the register needs donations, exporting it also needs export
+  if (/^\/api\/donations/.test(pathname)) return 'donations';
   if (/^\/api\/notify\/(broadcast|reminders|sent)/.test(pathname)) return 'notify';
   if (/^\/api\/storage\//.test(pathname)) return 'settings'; // moving file labels between copy names: Super Admin only
   if (/^\/api\/(users|security)/.test(pathname)) return 'users';

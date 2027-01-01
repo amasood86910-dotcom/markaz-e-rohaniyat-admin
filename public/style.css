@@ -237,3 +237,10 @@ nav.side details.msec a.on{color:#fff!important}
 
 /* R10.3: the Administration panel lives inside the header; keep the header above the module bar so the panel is never hidden behind it */
 header.top{z-index:30}
+
+/* Donation records */
+.don-tot{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}.don-tot div{background:#eef6f1;border-radius:8px;padding:8px 14px}.don-tot b{display:block;font-size:18px}
+.don-fl{display:flex;flex-direction:column;gap:2px}.don-void td{text-decoration:line-through;color:#8a8a8a}.don-void td:last-child{text-decoration:none}
+.don-rc{border:2px double #0b5d3b;padding:18px;border-radius:6px;max-width:520px;margin:auto}.don-rc h3{text-align:center;margin:0 0 4px}.don-c{text-align:center}
+@media print{.nop{display:none!important}}
+.don-tab-on{background:#0b5d3b!important;color:#fff!important;opacity:1!important}

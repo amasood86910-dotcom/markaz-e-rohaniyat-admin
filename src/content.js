@@ -106,7 +106,7 @@ const SECTIONS = {
     return { maintenance: { on: m.on === true, ur: str(m.ur || '', 600, 'Maintenance message (Urdu)', { multi: true }), en: str(m.en || '', 600, 'Maintenance message (English)', { multi: true }) }, force_update: { on: f.on === true, min_version: mv, ur: str(f.ur || '', 600, 'Update message (Urdu)', { multi: true }), en: str(f.en || '', 600, 'Update message (English)', { multi: true }) } }; },
   khanqah: (v) => { const o = bi(v, 40000, 'About Khanqah'); return { ur: richStr(o.ur), en: richStr(o.en) }; },
   bank: (v) => bi(v, 3000, 'Bank details'),
-  murshid: (v) => ({ bio: bi(obj(v, 'Murshid').bio, 12000, 'Murshid biography') }),
+  murshid: (v) => { const b = bi(obj(v, 'Murshid').bio, 40000, 'Murshid biography'); return { bio: { ur: richStr(b.ur), en: richStr(b.en) } }; },
   wazaif: (v) => arr(v, 300, 'Wazaif').map((w, i) => { w = obj(w, 'Wazifa'); const L = `Wazifa #${i + 1}`;
     const o = { title_ur: str(w.title_ur, 200, L + ' title (Urdu)'), title_en: str(w.title_en, 200, L + ' title (English)'), arabic: str(w.arabic, 8000, L + ' Arabic', { multi: true }), ur: str(w.ur, 5000, L + ' Urdu', { multi: true }), en: str(w.en, 5000, L + ' English', { multi: true }), ref: str(w.ref, 500, L + ' source'), verified: w.verified === true }; { const au = url(w.audio, L + ' audio', { allowFile: true }); if (au) o.audio = au; }
     if (!o.title_ur && !o.title_en) throw new VErr(`${L}: a title is required`);
