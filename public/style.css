@@ -203,3 +203,32 @@ html[data-theme=dark] .rztile,html[data-theme=dark] .rzrow2,html[data-theme=dark
 @media(max-width:600px){.admbtn{padding:6px 8px;font-size:.8rem}}
 @media(max-width:600px){header.top .who{display:none}header.top>b{font-size:.8rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}header.top .admbtn{white-space:nowrap}}
 @media(max-width:600px){header.top{gap:6px;padding:0 8px}header.top>b{display:none}header.top .ico{width:38px;height:38px}header.top .sm{padding:6px 8px}}
+
+/* ---- R9: modules in a top bar with drop-down sub-menus (desktop); folding list in the drawer (phone) */
+.modbar{position:sticky;top:var(--hh);z-index:6;display:flex;flex-wrap:wrap;gap:2px;padding:0 14px;background:#fff;border-bottom:2px solid #e0dac4;box-shadow:0 2px 8px rgba(0,0,0,.05)}
+.modbar .mod{position:relative}
+.modbtn{display:inline-block;background:transparent;border:0;border-bottom:3px solid transparent;border-radius:0;color:#1d2b24;font:600 14px system-ui,sans-serif;padding:13px 12px;cursor:pointer;white-space:nowrap;text-decoration:none}
+.modbtn:hover,.mod.open>.modbtn,.mod:hover>.modbtn{background:#e4f2ea;color:#0b4d38;border-bottom-color:#0b4d38}
+.modbtn.on{color:#0b4d38;border-bottom-color:#c9a24a;background:#f3f8f4}
+.mdd{display:none;position:absolute;top:100%;inset-inline-start:0;min-width:290px;max-width:380px;background:#fff;border:1px solid #e0dac4;border-radius:0 0 14px 14px;box-shadow:0 18px 40px rgba(0,0,0,.25);padding:8px;z-index:20}
+.mod:hover>.mdd,.mod.open>.mdd{display:block}
+.mdh{margin:6px 10px;font-size:11px;letter-spacing:.08em;color:#8a7433;font-weight:700}
+.mdd a{display:block;padding:10px 12px;border-radius:9px;font-weight:600;color:#1d2b24;text-decoration:none}
+.mdd a:hover,.mdd a.cur{background:#e4f2ea;color:#0b4d38}
+html[data-theme=dark] .modbar,html[data-theme=dark] .mdd{background:var(--card,#16201b);border-color:var(--bd,#2a3a32)}
+html[data-theme=dark] .modbtn,html[data-theme=dark] .mdd a{color:#e7efe9}
+html[data-theme=dark] .modbtn:hover,html[data-theme=dark] .mod:hover>.modbtn,html[data-theme=dark] .mdd a:hover,html[data-theme=dark] .mdd a.cur{background:#21372c;color:#fff}
+header.top .admbtn,header.top .admbtn:hover,header.top .admbtn.on{background:#c9a24a!important;color:#1b1400!important;font-weight:700;opacity:1}
+header.top .admbtn:hover,header.top .admbtn.on{background:#e3bd62!important}
+.admpanel a{color:#1d2b24!important}.admpanel a:hover,.admpanel a.on{color:#0b4d38!important}
+nav.side details.msec{border-bottom:1px solid #e3ded0}
+nav.side details.msec>summary{list-style:none;cursor:pointer;padding:12px 12px;font-weight:700;color:#0b4d38;font-size:.95rem}
+nav.side details.msec>summary::after{content:"\25BE";float:right;color:#8a7433}
+nav.side details.msec[open]>summary::after{content:"\25B4"}
+html[dir=rtl] nav.side details.msec>summary::after{float:left}
+nav.side details.msec a{color:#1d2b24}
+@media (min-width:901px){nav.side{display:none!important}main{margin-inline-start:0!important}header.top .ico[aria-label=Menu]{display:none}}
+@media (max-width:900px){.modbar{display:none}}
+@media print{.modbar{display:none}}
+/* R9: the phone preview is as long as the app menu (no inner scrollbar) and scrolls with the page */
+.mbright{position:static!important;max-height:none!important;overflow:visible!important}.mbphone{max-height:none!important;overflow:visible!important}
