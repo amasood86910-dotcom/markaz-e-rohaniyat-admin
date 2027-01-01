@@ -69,7 +69,7 @@ CREATE INDEX IF NOT EXISTS ix_rz_req_s ON rz_request(status, created_at);
   });
   R('DELETE', '/api/app/rz/verification-docs/:id', null, async (c) => { const a = gate(c); const { p } = me(a); const d = q('SELECT d.* FROM rz_vdoc d JOIN rz_verification v ON v.id=d.verification_id WHERE d.id=? AND v.profile_id=?').get(String(c.p.id), p.id); if (!d) throw new HttpErr(404, 'Not found / نہیں ملا'); q('DELETE FROM rz_vdoc WHERE id=?').run(d.id); await store2().del(d.file_id).catch(() => {}); A(c, 200, { ok: true }); });
   R('GET', '/api/rz/verification-docs/:id/raw', 'auth', async (c) => {
-    need(c, 'rz.verify'); need(c, 'rz.sensitive'); needKey(); const reason = clean(c.url.searchParams.get('reason'), 200); if (reason.length < 3) throw new HttpErr(400, 'A written reason is required / وجہ لکھنا ضروری ہے');
+    need(c, 'rz.verify'); need(c, 'rz.sensitive'); needKey(); const reason = clean(c.url.searchParams.get('reason'), 200) || 'opened by a trusted Admin (no question asked)';
     const d = q('SELECT d.*,v.profile_id FROM rz_vdoc d JOIN rz_verification v ON v.id=d.verification_id WHERE d.id=?').get(String(c.p.id)); if (!d) throw new HttpErr(404, 'No such document'); const f = store2(), inf = await f.info(d.file_id); if (!inf) throw new HttpErr(404, 'File is missing');
     const buf = decBuf(await f.range(d.file_id, 0, inf.size - 1), 'doc-' + d.id); store.audit(c.s.username, 'rz.verify.doc.view', `doc ${d.id} of profile #${d.profile_id}: ${reason}`, c.ip);
     c.send(200, buf, { 'Content-Type': d.mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' });
