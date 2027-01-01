@@ -104,7 +104,7 @@ const SECTIONS = {
   app_control: (v) => { v = obj(v || {}, 'App control'); const m = obj(v.maintenance || {}, 'Maintenance'), f = obj(v.force_update || {}, 'Force update'); const mv = str(f.min_version || '', 20, 'Minimum version'); if (mv && !/^\d{1,4}(\.\d{1,4}){0,3}$/.test(mv)) throw new VErr('Minimum version must look like 1.2.3');
     if (f.on === true && !mv) throw new VErr('Force update needs a minimum version');
     return { maintenance: { on: m.on === true, ur: str(m.ur || '', 600, 'Maintenance message (Urdu)', { multi: true }), en: str(m.en || '', 600, 'Maintenance message (English)', { multi: true }) }, force_update: { on: f.on === true, min_version: mv, ur: str(f.ur || '', 600, 'Update message (Urdu)', { multi: true }), en: str(f.en || '', 600, 'Update message (English)', { multi: true }) } }; },
-  khanqah: (v) => bi(v, 12000, 'About Khanqah'),
+  khanqah: (v) => { const o = bi(v, 40000, 'About Khanqah'); return { ur: richStr(o.ur), en: richStr(o.en) }; },
   bank: (v) => bi(v, 3000, 'Bank details'),
   murshid: (v) => ({ bio: bi(obj(v, 'Murshid').bio, 12000, 'Murshid biography') }),
   wazaif: (v) => arr(v, 300, 'Wazaif').map((w, i) => { w = obj(w, 'Wazifa'); const L = `Wazifa #${i + 1}`;
